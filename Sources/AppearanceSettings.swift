@@ -46,6 +46,7 @@ struct AppearanceSettings: Codable, Equatable {
     var topOverviewWidthPercent: Double = 20
     var topOverviewDepth: Double = 12
     var topOverviewDelay: Double = 0.2
+    var topOverviewPanelWidthPercent: Double = 100
     var topOverviewHeightPercent: Double = 32
     var globalShortcutEnabled = false
     var globalShortcut: GlobalShortcut?
@@ -57,7 +58,7 @@ struct AppearanceSettings: Codable, Equatable {
     init() {}
     private enum CodingKeys: String, CodingKey {
         case version, accent, appearance, effects, compatibilityMode, previewsEnabled, topOverviewEnabled
-        case topOverviewPosition, topOverviewWidthPercent, topOverviewDepth, topOverviewDelay, topOverviewHeightPercent
+        case topOverviewPosition, topOverviewWidthPercent, topOverviewDepth, topOverviewDelay, topOverviewHeightPercent, topOverviewPanelWidthPercent
         case globalShortcutEnabled, globalShortcut, shortcutSingleKey, topOverviewEdgeTrigger
         case commandControlShortcutEnabled
     }
@@ -75,7 +76,8 @@ struct AppearanceSettings: Codable, Equatable {
         topOverviewWidthPercent = min(100, max(10, try c.decodeIfPresent(Double.self, forKey: .topOverviewWidthPercent) ?? 20))
         topOverviewDepth = min(64, max(4, try c.decodeIfPresent(Double.self, forKey: .topOverviewDepth) ?? 12))
         topOverviewDelay = min(1.5, max(0, try c.decodeIfPresent(Double.self, forKey: .topOverviewDelay) ?? 0.2))
-        topOverviewHeightPercent = min(55, max(5, try c.decodeIfPresent(Double.self, forKey: .topOverviewHeightPercent) ?? 32))
+        topOverviewPanelWidthPercent = min(100, max(10, try c.decodeIfPresent(Double.self, forKey: .topOverviewPanelWidthPercent) ?? 100))
+        topOverviewHeightPercent = min(90, max(5, try c.decodeIfPresent(Double.self, forKey: .topOverviewHeightPercent) ?? 32))
         globalShortcut = try c.decodeIfPresent(GlobalShortcut.self, forKey: .globalShortcut)
         if globalShortcut?.isValid == false { globalShortcut = nil }
         shortcutSingleKey = try c.decodeIfPresent(ShortcutSingleKey.self, forKey: .shortcutSingleKey)

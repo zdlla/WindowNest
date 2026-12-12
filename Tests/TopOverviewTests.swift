@@ -5,7 +5,7 @@ import CoreGraphics
     static func main() throws {
         var count = 0
         func check(_ condition: @autoclosure () -> Bool, _ title: String) {
-            guard condition() else { fatalError(title) }; count += 1
+            guard condition() else { print("Failed:",title);exit(1) }; count += 1
         }
         let desktop = CGRect(x: 0, y: 0, width: 2560, height: 1440)
         let layout = TopOverviewLayout(screen: desktop, topInset: 30)
@@ -73,7 +73,7 @@ import CoreGraphics
         check(defaults.topOverviewHeightPercent == 32 && oldHeight == 32, "Upgrades and new installs need the readable default")
         let clamped = try JSONDecoder().decode(AppearanceSettings.self,
             from: Data("{\"topOverviewHeightPercent\":200}".utf8))
-        check(clamped.topOverviewHeightPercent == 55, "Saved height exceeds the supported range")
+        check(clamped.topOverviewHeightPercent == 90, "Saved height exceeds the supported range")
         let short = try JSONDecoder().decode(AppearanceSettings.self,
             from: Data("{\"topOverviewHeightPercent\":-1}".utf8))
         check(short.topOverviewHeightPercent == 5, "Saved height can shrink the panel too far")
@@ -190,6 +190,40 @@ import CoreGraphics
             _ = tick(nil, time + 0.5)
             check(tick(nil, time + 1.1) == .hide, "Automatic close \(cycle) must finish and permit the next cycle")
         }
+        check(legacy.topOverviewPanelWidthPercent == 100, "Legacy users keep the wide strip")
+        settings.topOverviewPanelWidthPercent = 47.25
+        settings.topOverviewHeightPercent = 70
+        let resizedPrefs = try JSONDecoder().decode(AppearanceSettings.self, from: JSONEncoder().encode(settings))
+        check(resizedPrefs == settings, "Panel width must persist separately from trigger width")
+        for screen in [desktop, upper, CGRect(x: -850,y: -650,width: 800,height: 600)] {
+            for w in [10.0, 50, 100] {
+                for h in [5.0, 9, 10, 32, 90] {
+                    let before = TopOverviewLayout(screen: screen, topInset: 38, heightPercent: h, panelWidthPercent: w)
+                    for dx in [-5000.0, -15, 0, 25, 5000] {
+                        for dy in [-5000.0, -15, 0, 25, 5000] {
+                            let size = before.resized(screen: screen, delta: CGPoint(x: dx, y: dy))
+                            let after = TopOverviewLayout(screen: screen, topInset: 38, heightPercent: size.height, panelWidthPercent: size.width)
+                            check(after.trigger == before.trigger, "Resizing changed activation area")
+                            check(screen.contains(after.panel) && after.panel.width >= 440 && after.panel.height >= 44, "Drag escaped display")
+                            check(abs(after.panel.maxY - before.panel.maxY) < 0.001 && abs(after.panel.midX - screen.midX) < 0.001, "Resize moved anchor")
+                            let right = min(screen.midX + TopOverviewLayout.usableWidth(screen)/2, max(screen.midX + 220,before.panel.maxX + dx))
+                            check(abs(after.panel.maxX - right) < 0.001, "Right edge lost pointer")
+                            if dy == 0 { check(abs(after.panel.height - before.panel.height) < 0.001, "Horizontal drag changed height") }
+                            if dx == 0 { check(abs(after.panel.width - before.panel.width) < 0.001, "Vertical drag changed width") }
+                        }
+                    }
+                }
+            }
+        }
+        var exact = TopOverviewHover(dwell: 0.05)
+        _ = exact.update(trigger:"A",insidePanel:false,dragging:false,interacting:false,time:1000)
+        check(exact.deadline == 1000.05, "No precise dwell wakeup")
+        check(exact.update(trigger:"A",insidePanel:false,dragging:false,interacting:false,time:1000.05) == .show("A"), "Exact deadline missed")
+        check(exact.deadline == nil, "Clock repeats after reveal")
+        _ = exact.update(trigger:nil,insidePanel:false,dragging:false,interacting:false,time:1001)
+        check(exact.deadline == 1001 + TopOverviewHover.leaveDelay, "Missing dismissal deadline")
+        _ = exact.update(trigger:nil,insidePanel:false,dragging:true,interacting:true,time:1001.8)
+        check(exact.screenID == "A" && exact.deadline == nil, "Interaction did not cancel dismissal")
         print("Passed \(count) top overview geometry, hover and preference checks")
     }
 }

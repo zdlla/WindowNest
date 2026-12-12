@@ -555,7 +555,13 @@
     "test-stability.sh",
     "test-top-overview.sh",
     "test-window-controls.sh",
-    "test.sh"
+    "test.sh",
+    "Sources/AgendaStore.swift",
+    "Sources/AgendaView.swift",
+    "script/build_and_run.sh",
+    "Tests/Agenda/main.swift",
+    "test-agenda.sh",
+    ".codex/environments/environment.toml"
   ],
   "resourceSHA256": {
     "Resources/FileTypeIcons/7z.png": "a892b98cadbd70db61ba82fd5c9bbb29ce03818c42fe70114df22e935e09de0d",

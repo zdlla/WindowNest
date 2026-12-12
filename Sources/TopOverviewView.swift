@@ -12,6 +12,7 @@ struct TopOverviewView: View {
     @ObservedObject var folders: QuickFolderStore
     @StateObject private var filterTransition = WindowFilterTransition()
     @Namespace private var tabHighlight
+    let onResize: (OverviewResizeEvent) -> Void
     let onDismiss: () -> Void
     let onOpenWorkspace: () -> Void
     let onAddFolder: () -> Void
@@ -64,6 +65,7 @@ struct TopOverviewView: View {
         }
         }
         .padding(.horizontal, presentation.layout.iconsOnly ? 12 : 16)
+        .padding(.trailing, 14)
         .padding(.vertical, presentation.layout.iconsOnly ? 6 : 12)
         .frame(width: presentation.layout.panel.width, height: presentation.layout.panel.height,
             alignment: presentation.layout.iconsOnly ? .center : .topLeading)
@@ -82,6 +84,9 @@ struct TopOverviewView: View {
                 .workspaceMaterial(in: Capsule())
                 .padding(12).accessibilityElement(children: .contain)
             }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            OverviewResizeGrip(action: onResize).frame(width: 26, height: 26)
         }
         .allowsHitTesting(presentation.visible)
         .onChange(of: store.windows.map(\.bundleID)) { _, ids in
@@ -103,7 +108,7 @@ struct TopOverviewView: View {
             if presentation.layout.panel.height >= 72 { header }
             HStack(spacing: 10) {
                 if presentation.layout.panel.height < 72 {
-                    appFilters.frame(width: min(600, presentation.layout.panel.width * 0.36))
+                    appFilters.frame(width: min(600, presentation.layout.panel.width * (presentation.layout.panel.width < 700 ? 0.21 : 0.36)))
                 }
                 if !store.trusted {
                     Button("开启辅助功能") { onAuthorize(false) }.libraryButton()
@@ -151,13 +156,15 @@ struct TopOverviewView: View {
 
     private var header: some View {
         HStack(spacing: 12) {
-            HStack(spacing: 6) {
-                Image(systemName: "rectangle.on.rectangle").foregroundStyle(accent)
-                Text("窗口速览").font(.system(size: 13, weight: .semibold))
-            }.fixedSize()
+            if presentation.layout.panel.width >= 720 {
+                HStack(spacing: 6) {
+                    Image(systemName: "rectangle.on.rectangle").foregroundStyle(accent)
+                    Text("窗口速览").font(.system(size: 13, weight: .semibold))
+                }.fixedSize()
+            }
             appFilters
             HStack(spacing: 4) {
-                if !presentation.layout.iconsOnly && store.previewsEnabled && !store.previewPermissionGranted {
+                if !presentation.layout.iconsOnly && store.allowsWindowCapture && !store.previewPermissionGranted {
                     Button("授权预览…") { onAuthorize(true) }.buttonStyle(.borderless).font(.system(size: 11))
                 }
                 compactButton("arrow.clockwise", title: "刷新窗口", action: { store.refresh() })
@@ -186,10 +193,23 @@ struct TopOverviewView: View {
 
     /// Separate from the application filters and window cards. Folder count
     /// only widens this strip up to its budget; it never expands the panel.
-    private var folderShortcuts: some View {
-        QuickFolderShortcuts(store: folders,
+    @ViewBuilder private var folderShortcuts: some View {
+        if presentation.layout.panel.width < 700 {
+            Menu {
+                ForEach(folders.folders) { folder in
+                    Button(folder.name) { onOpenFolder(folder) }
+                }
+                Divider()
+                Button("固定访达文件夹…", action: onAddFolder)
+            } label: {
+                Image(systemName: "folder").frame(width: 28, height: 28)
+            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .accessibilityLabel("固定文件夹").help("固定文件夹")
+        } else {
+            QuickFolderShortcuts(store: folders,
             width: min(400, presentation.layout.panel.width * (presentation.layout.panel.height < 72 ? 0.24 : 0.32)),
             onAdd: onAddFolder, onOpen: onOpenFolder)
+        }
     }
 
     private func compactButton(_ symbol: String, title: String, action: @escaping () -> Void) -> some View {

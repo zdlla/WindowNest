@@ -32,6 +32,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
     private var shortcutPreviousApplication: NSRunningApplication?
     private var settingsController: NSWindowController?
     private var pager: WorkspacePager!
+    private lazy var agenda = AgendaController()
+    private var agendaStatus: NSStatusItem?
     private var status: NSStatusItem?
     private var toolbar: NSToolbar!
     private var pageButtons: PageSwitcher?
@@ -82,7 +84,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
         // AppKit owns navigation permanently; neither SwiftUI page may replace its toolbar.
         windows.sceneBridgingOptions = []
         applications.sceneBridgingOptions = []
-        pager = WorkspacePager(windows: windows, applications: applications, files: filePage, selected: store.mode)
+        let agendaPage = NSHostingController(rootView: ThemedWorkspace(preferences: preferences,
+            content: AgendaView(store: agenda.store, pin: { [weak self] _ in self?.agenda.showPinned() }, embedded: true)))
+        agendaPage.sceneBridgingOptions = []
+        pager = WorkspacePager(windows: windows, applications: applications, files: filePage, agenda: agendaPage, selected: store.mode)
         window.contentViewController = pager
         pager.onTransition = { [weak self] position in
             self?.pageButtons?.move(to: position)
@@ -95,6 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
         files.onOpen = { [weak self] in self?.hide() }
         window.onEscape = { [weak self] in self?.dismissCurrentLayer() }
         makeMenus()
+        if UserDefaults.standard.bool(forKey: "agenda.restore") { agenda.show(activate: false) }
         desktopBoxes.restore(atLaunch:true)
         shortcuts = GlobalShortcutController(preferences: preferences)
         shortcuts?.onTrigger = { [weak self] in
@@ -167,6 +173,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
         menu.addItem(withTitle: "窗口收纳", action: #selector(showAllWindows), keyEquivalent: "1").target = self
         menu.addItem(withTitle: "应用收纳", action: #selector(showApplications), keyEquivalent: "2").target = self
         menu.addItem(withTitle: "桌面文件夹", action: #selector(showFiles), keyEquivalent: "3").target = self
+        menu.addItem(withTitle: "工作日程", action: #selector(openAgendaPage), keyEquivalent: "4").target = self
         menu.addItem(withTitle: "全局文件查找…", action: #selector(showGlobalFileSearch), keyEquivalent: "").target = self
         menu.addItem(withTitle: "桌面文件盒", action: #selector(showDesktopBoxes), keyEquivalent: "").target = self
         menu.addItem(withTitle: "新建桌面文件盒…", action: #selector(newDesktopBox), keyEquivalent: "").target = self
@@ -199,6 +206,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
         status?.button?.toolTip = "窗匣 · 窗口、应用与文件"
         status?.button?.target = self
         status?.button?.action = #selector(show)
+        agendaStatus = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        agendaStatus?.button?.image = NSImage(systemSymbolName: "calendar.badge.clock", accessibilityDescription: "工作日程")
+        agendaStatus?.button?.toolTip = "窗匣 · 工作日程"
+        agendaStatus?.button?.target = self
+        agendaStatus?.button?.action = #selector(showAgenda)
+    }
+
+    @objc private func openAgendaPage() { navigate(to: .agenda); show() }
+    @objc private func showAgenda() {
+        agenda.show()
     }
 
 
@@ -250,7 +267,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
     }
     @objc private func filterWindows(_ sender: CapsuleSearchField) { store.query = sender.stringValue }
     @objc private func search() {
-        if store.mode == .windows { toolbarActions?.searchField.focus() }
+        if store.mode == .agenda { NotificationCenter.default.post(name: Notification.Name("WindowNest.AgendaSearch"), object: nil) }
+        else if store.mode == .windows { toolbarActions?.searchField.focus() }
         else if store.mode == .applications { NotificationCenter.default.post(name: Notification.Name("WindowNest.FocusSearch"), object: nil) }
         else { NotificationCenter.default.post(name: Notification.Name("WindowNest.FocusFileSearch"), object: nil) }
     }
@@ -309,7 +327,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
             else if !files.query.isEmpty { files.query = "" }
             else if files.kind != .all { files.kind = .all }
             else { hide() }
-        } else if !store.query.isEmpty { store.query = "" }
+        } else if store.mode == .windows && !store.query.isEmpty { store.query = "" }
         else { hide() }
     }
     private func applyAppearance(_ value: AppearanceSettings) {
@@ -394,6 +412,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
     @objc func refresh() {
         if store.mode == .windows { store.refresh() }
         else if store.mode == .applications { library.refreshApplications() }
+        else if store.mode == .agenda { NotificationCenter.default.post(name: Notification.Name("WindowNest.AgendaSync"), object: nil) }
         else if fileSearchPresented { files.refresh() }
         else { desktopBoxes.workspaceModel?.refresh() }
     }
@@ -451,6 +470,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
         let menu = NSMenu()
         menu.addItem(withTitle: "应用收纳", action: #selector(showApplications), keyEquivalent: "").target = self
         menu.addItem(withTitle: "桌面文件夹", action: #selector(showFiles), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "工作日程", action: #selector(openAgendaPage), keyEquivalent: "4").target = self
         menu.addItem(withTitle: "全局文件查找", action: #selector(showGlobalFileSearch), keyEquivalent: "").target = self
         menu.addItem(withTitle: "查看全部窗口", action: #selector(showAllWindows), keyEquivalent: "").target = self
         menu.addItem(withTitle: "查看访达文件夹", action: #selector(showFinder), keyEquivalent: "").target = self

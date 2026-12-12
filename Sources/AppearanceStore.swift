@@ -150,17 +150,19 @@ struct WorkspaceSettingsView: View {
             Section {
                 Toggle("启用顶部窗口速览", isOn: binding(\.topOverviewEnabled))
                 if preferences.settings.topOverviewEnabled {
-                    adjustment("窗格高度", value: liveBinding(\.topOverviewHeightPercent), range: 5...55, step: 1,
-                        display: "\(Int(preferences.settings.topOverviewHeightPercent))%")
-                    Text("低于 10% 自动显示图标与窗口名称，不生成顶部缩略图；空间不足时也会采用紧凑布局。最低保留 44 点点击空间。")
+                    adjustment("窗格宽度", value: liveBinding(\.topOverviewPanelWidthPercent), range: 10...100, step: 1,
+                        display: "\(Int(preferences.settings.topOverviewPanelWidthPercent.rounded()))%")
+                    adjustment("窗格高度", value: liveBinding(\.topOverviewHeightPercent), range: 5...90, step: 1,
+                        display: "\(Int(preferences.settings.topOverviewHeightPercent.rounded()))%")
+                    Text("拖动速览右下角调整宽高，双击恢复默认大小。窗格保持居中，最小宽度随屏幕调整。高度低于 10% 或空间不足时仅显示图标和名称。")
                         .font(.system(size: 11)).foregroundStyle(WorkspaceStyle.secondary)
                     Text("仅在所选区域内触发；鼠标可以直接顶到该区域的屏幕上沿。").font(.system(size: 11)).foregroundStyle(WorkspaceStyle.secondary)
                     Picker("触发位置", selection: binding(\.topOverviewPosition)) {
                         ForEach(TopOverviewPosition.allCases) { Text($0.title).tag($0) }
                     }.pickerStyle(.segmented)
-                    adjustment("区域宽度", value: liveBinding(\.topOverviewWidthPercent), range: 10...100, step: 5,
+                    adjustment("触发区宽度", value: liveBinding(\.topOverviewWidthPercent), range: 10...100, step: 5,
                         display: "\(Int(preferences.settings.topOverviewWidthPercent))%")
-                    adjustment("区域高度", value: liveBinding(\.topOverviewDepth), range: 4...64, step: 2,
+                    adjustment("触发区高度", value: liveBinding(\.topOverviewDepth), range: 4...64, step: 2,
                         display: "\(Int(preferences.settings.topOverviewDepth)) 点")
                     adjustment("停留时间", value: liveBinding(\.topOverviewDelay), range: 0...1.5, step: 0.05,
                         display: preferences.settings.topOverviewDelay == 0 ? "立即" : String(format: "%.2f 秒", preferences.settings.topOverviewDelay))
@@ -189,7 +191,7 @@ struct WorkspaceSettingsView: View {
 
     private func adjustment(_ title: String, value: Binding<Double>, range: ClosedRange<Double>, step: Double, display: String) -> some View {
         HStack(spacing: 12) {
-            Text(title).frame(width: 60, alignment: .leading)
+            Text(title).frame(width: 76, alignment: .leading)
             Slider(value: value, in: range, step: step).accessibilityLabel(title)
             Text(display).monospacedDigit().foregroundStyle(WorkspaceStyle.secondary).frame(width: 64, alignment: .trailing)
         }

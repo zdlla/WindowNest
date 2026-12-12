@@ -20,7 +20,7 @@ struct NavigationTests {
             return controller
         }
         let windows = page(), applications = page(), files = page()
-        let pager = WorkspacePager(windows: windows, applications: applications, files: files, selected: .windows)
+        let pager = WorkspacePager(windows: windows, applications: applications, files: files, agenda: page(), selected: .windows)
         let switcher = PageSwitcher(selected: .windows)
         var transitions: [CGFloat] = []
         pager.onTransition = { position in
@@ -113,13 +113,19 @@ struct NavigationTests {
                 return navigationButtons(child)
             }.sorted { $0.tag < $1.tag }
         }
+        switcher.onSelect = { pager.navigate(to: $0) }
+        let fourth = navigationButtons(switcher)[3]
+        check(fourth.title == "日程", "Fourth tab label")
+        fourth.performClick(nil)
+        settle()
+        check(pager.selectedMode == .agenda && switcher.pagePosition == 3, "Agenda click")
         let navigationRects = navigationButtons(switcher).map { $0.convert($0.bounds, to: switcher) }
         for clear in [true, false, true, false] {
             switcher.clearGlassEnabled = clear
             check(switcher.frame == originalFrame && switcher.intrinsicContentSize == PageSwitcher.size, "Glass appearance changed the navigation shell")
             check(navigationButtons(switcher).map { $0.convert($0.bounds, to: switcher) } == navigationRects,
                 "Changing glass reparented or resized a navigation hit target")
-            check(navigationButtons(switcher).map(\.tag) == [0, 1, 2], "Glass appearance lost a page button")
+            check(navigationButtons(switcher).map(\.tag) == [0, 1, 2, 3], "Glass appearance lost a page button")
         }
         for liquid in [true, false, true, false] {
             switcher.liquidFeedbackEnabled = liquid

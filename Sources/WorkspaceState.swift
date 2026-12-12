@@ -1,9 +1,9 @@
 import Foundation
 
 enum WorkspaceMode: Int, Codable, CaseIterable {
-    case windows, applications, files
-    var title: String { switch self { case .windows: return "窗口"; case .applications: return "应用"; case .files: return "文件" } }
-    var subtitle: String { switch self { case .windows: return "窗口收纳"; case .applications: return "应用资源库"; case .files: return "桌面文件夹" } }
+    case windows, applications, files, agenda
+    var title: String { switch self { case .windows: return "窗口"; case .applications: return "应用"; case .files: return "文件"; case .agenda: return "日程" } }
+    var subtitle: String { switch self { case .windows: return "窗口收纳"; case .applications: return "应用资源库"; case .files: return "桌面文件夹"; case .agenda: return "工作日程" } }
 }
 
 /// Kept separate from the app library so remembering a page never rewrites categories.

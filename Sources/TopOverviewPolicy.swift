@@ -9,7 +9,7 @@ struct TopOverviewLayout: Equatable {
     let iconsOnly: Bool
 
     init(screen: CGRect, topInset: CGFloat, notchInset: CGFloat = 0,
-         position: TopOverviewPosition = .center, widthPercent: Double = 20, triggerDepth: Double = 12, heightPercent: Double = 32) {
+         position: TopOverviewPosition = .center, widthPercent: Double = 20, triggerDepth: Double = 12, heightPercent: Double = 32, panelWidthPercent: Double = 100) {
         let inset = max(0, topInset)
         let width = screen.width * CGFloat(min(100, max(10, widthPercent))) / 100
         let depth = CGFloat(min(64, max(4, triggerDepth)))
@@ -23,15 +23,29 @@ struct TopOverviewLayout: Equatable {
         // Small heights use a single icon row instead of shrinking screenshots
         // and controls into an unreadable strip. Keep only a 44pt control floor.
         let available = max(1, screen.height - inset - 24)
-        let percent = min(55, max(5, heightPercent))
+        let percent = min(90, max(5, heightPercent))
         let height = min(available, max(44, screen.height * CGFloat(percent) / 100))
         iconsOnly = percent < 10 || height < 132
-        let margin: CGFloat = screen.width < 900 ? 10 : 16
-        panel = CGRect(x: screen.minX + margin, y: screen.maxY - inset - 8 - height,
-            width: max(1, screen.width - margin * 2), height: height)
+        let limit = Self.usableWidth(screen)
+        let span = min(limit, max(440, limit * min(100, max(10, panelWidthPercent)) / 100))
+        panel = CGRect(x: screen.midX - span / 2, y: screen.maxY - inset - 8 - height,
+            width: span, height: height)
         previewHeight = iconsOnly ? 0 : max(1, panel.height - 88)
         cardWidth = min(max(1, panel.width - 36), iconsOnly ? 190 : max(220, min(384, previewHeight * 1.55)))
     }
+    static func usableWidth(_ screen: CGRect) -> CGFloat {
+        max(1, screen.width - (screen.width < 900 ? 20 : 32))
+    }
+
+    // Global pointer deltas remain stable while the panel's origin changes.
+    // The right edge follows the cursor; the left mirrors it about mid-screen.
+    func resized(screen: CGRect, delta: CGPoint) -> (width: Double, height: Double) {
+        let limit = Self.usableWidth(screen)
+        let width = min(limit, max(440, panel.width + 2 * delta.x))
+        let height = max(44, panel.height - delta.y)
+        return (min(100, max(10, width * 100 / limit)), min(90, max(5, height * 100 / max(1, screen.height))))
+    }
+
     static func iconCardWidth(available: CGFloat, count: Int) -> CGFloat {
         min(300, max(190, (available - CGFloat(max(0, count - 1)) * 8) / CGFloat(max(1, count))))
     }
@@ -56,6 +70,12 @@ struct TopOverviewHover {
     let dwellDuration: TimeInterval
     static let leaveDelay: TimeInterval = 0.58
     static let boundaryGrace: TimeInterval = 0.09
+    var deadline: TimeInterval? {
+        if let exit = candidateExitSince { return exit + Self.boundaryGrace }
+        if let start = candidateSince { return start + dwellDuration }
+        if let outside = outsideSince { return outside + Self.leaveDelay }
+        return nil
+    }
     var needsClock: Bool { candidate != nil || outsideSince != nil }
 
     init(dwell: TimeInterval = 0.36) { dwellDuration = min(1.5, max(0, dwell)) }
@@ -68,7 +88,7 @@ struct TopOverviewHover {
             } else {
                 if dragging { dismiss(suppressReentry: false); return .hide }
                 if outsideSince == nil { outsideSince = time }
-                if time - outsideSince! >= Self.leaveDelay { dismiss(suppressReentry: false); return .hide }
+                if time >= outsideSince! + Self.leaveDelay { dismiss(suppressReentry: false); return .hide }
             }
             return .none
         }
@@ -80,16 +100,16 @@ struct TopOverviewHover {
         guard let trigger else {
             if candidate != nil {
                 if candidateExitSince == nil { candidateExitSince = time }
-                if time - candidateExitSince! >= Self.boundaryGrace {
+                if time >= candidateExitSince! + Self.boundaryGrace {
                     candidate = nil; candidateSince = nil; candidateExitSince = nil
                 }
             }
             return .none
         }
-        let exitedTooLong = candidateExitSince.map { time - $0 >= Self.boundaryGrace } ?? false
+        let exitedTooLong = candidateExitSince.map { time >= $0 + Self.boundaryGrace } ?? false
         if candidate != trigger || exitedTooLong { candidate = trigger; candidateSince = time }
         candidateExitSince = nil
-        guard let since = candidateSince, time - since >= dwellDuration else { return .none }
+        guard let since = candidateSince, time >= since + dwellDuration else { return .none }
         reveal(on: trigger)
         return .show(trigger)
     }

@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 ROOT="$PWD"
 python3 Scripts/check_licenses.py
 python3 Scripts/publication_guard.py
-BUILD="${WINDOW_NEST_BUILD_DIR:-$ROOT/../../work/build}"
+BUILD="${WINDOW_NEST_BUILD_DIR:-$ROOT/.build}"
 APP="${WINDOW_NEST_APP_PATH:-$ROOT/窗匣.app}"
 ARCHS="${WINDOW_NEST_ARCHS:-arm64 x86_64}"
 DEPLOYMENT="${WINDOW_NEST_DEPLOYMENT_TARGET:-14.0}"
@@ -47,11 +47,11 @@ codesign "${SIGN_ARGS[@]}" --identifier local.windownest.cardinal "$APP/Contents
 SLICES=()
 for ARCH in $ARCHS; do
   SLICE="$BUILD/WindowNest-$ARCH"
-  xcrun swiftc -swift-version 5 -O -sdk "$SDK" -target "$ARCH-apple-macos$DEPLOYMENT" \
+  xcrun swiftc -j 5 -swift-version 5 -O -sdk "$SDK" -target "$ARCH-apple-macos$DEPLOYMENT" \
     -module-cache-path "$BUILD/module-cache" \
     Sources/*.swift Vendor/LRUCache/LRUCache.swift -o "$SLICE" \
     -Xlinker -platform_version -Xlinker macos -Xlinker "$DEPLOYMENT" -Xlinker "$SDK_VERSION" \
-    -framework AppKit -framework SwiftUI -framework ApplicationServices -framework ScreenCaptureKit -framework Carbon
+    -framework AppKit -framework SwiftUI -framework ApplicationServices -framework ScreenCaptureKit -framework Carbon -framework EventKit
   SLICES+=("$SLICE")
 done
 xcrun lipo -create "${SLICES[@]}" -output "$APP/Contents/MacOS/WindowNest"

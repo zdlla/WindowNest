@@ -15,9 +15,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.21.8</string>
+	<string>0.22.0</string>
 	<key>CFBundleVersion</key>
-	<string>66</string>
+	<string>68</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>LSMultipleInstancesProhibited</key>
@@ -28,5 +28,7 @@
 	<string>NSApplication</string>
 	<key>NSScreenCaptureUsageDescription</key>
 	<string>仅在你开启缩略图时，在本机生成窗口预览；不会上传或保存截图。</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>用于在你选择的日历中添加、更新和移除窗匣工作日程。安排人和内容会写入事件备注。</string>
 </dict>
 </plist>

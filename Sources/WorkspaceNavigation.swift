@@ -52,7 +52,7 @@ private final class PageNavigationButton: LiquidControlButton {}
 /// segmented-control animation or refract the moving pages through the highlight.
 @MainActor
 final class PageSwitcher: NSView {
-    static let size = NSSize(width: 254, height: 36)
+    static let size = NSSize(width: 304, height: 36)
     var accent: NSColor? { didSet { updateColors() } }
     var minimalEffects = false
     var liquidFeedbackEnabled = false {
@@ -337,7 +337,7 @@ final class WorkspaceToolbarActions: NSView {
         transition(to: CGFloat(mode.rawValue))
     }
     func transition(to position: CGFloat) {
-        let p = min(2, max(0, position))
+        let p = min(3, max(0, position))
         transitioning = p != p.rounded()
         settingsButton.isHidden = false
         // Fade out before fading in: the search field and app icons share a slot.

@@ -58,8 +58,8 @@ final class WorkspacePager: NSViewController {
     private let displayTarget = PageDisplayTarget()
     private var lastFrameTime: TimeInterval = 0
 
-    init(windows: NSViewController, applications: NSViewController, files: NSViewController, selected: WorkspaceMode) {
-        pages = [windows, applications, files]
+    init(windows: NSViewController, applications: NSViewController, files: NSViewController, agenda: NSViewController, selected: WorkspaceMode) {
+        pages = [windows, applications, files, agenda]
         selectedMode = selected
         position = CGFloat(selected.rawValue)
         super.init(nibName: nil, bundle: nil)

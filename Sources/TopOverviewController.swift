@@ -20,6 +20,10 @@ final class TopOverviewController {
     private let folders: QuickFolderStore
     private var timer: Timer?
     private var clockInterval: TimeInterval?
+    private var wakeDeadline: TimeInterval?
+    private var lastTrigger: String?
+    private var resizeStart: (mouse: CGPoint, layout: TopOverviewLayout)?
+    private var resizeBudget = OverviewMotionBudget()
     private var pointerMonitors: [Any] = []
     private var dismissalMonitors: [Any] = []
     private var hideTask: Task<Void, Never>?
@@ -52,7 +56,7 @@ final class TopOverviewController {
         presentation = TopOverviewPresentation(layout: TopOverviewLayout(screen: frame, topInset: inset,
             notchInset: screen?.safeAreaInsets.top ?? 0, position: preferences.settings.topOverviewPosition,
             widthPercent: preferences.settings.topOverviewWidthPercent, triggerDepth: preferences.settings.topOverviewDepth,
-            heightPercent: preferences.settings.topOverviewHeightPercent))
+            heightPercent: preferences.settings.topOverviewHeightPercent, panelWidthPercent: preferences.settings.topOverviewPanelWidthPercent))
         panel = TopOverviewPanel(contentRect: .zero,
             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.title = "顶部窗口速览"
@@ -69,6 +73,7 @@ final class TopOverviewController {
         panel.isReleasedWhenClosed = false
         panel.animationBehavior = .none
         let content = TopOverviewView(store: store, presentation: presentation, folders: folders,
+            onResize: { [weak self] in self?.resize($0) },
             onDismiss: { [weak self] in self?.dismiss() },
             onOpenWorkspace: { [weak self] in self?.dismiss(immediate: true); self?.onOpenWorkspace?() },
             onAddFolder: { [weak self] in self?.addFolders() },
@@ -82,12 +87,13 @@ final class TopOverviewController {
             })
         let host = NSHostingController(rootView: ThemedWorkspace(preferences: preferences, content: content))
         host.sceneBridgingOptions = []
+        host.sizingOptions = []
         panel.contentViewController = host
         observe(NSApplication.didChangeScreenParametersNotification, center: .default) { [weak self] in
-            self?.refreshScreens(); self?.dismiss(immediate: true)
+            self?.resetAfterEnvironmentChange()
         }
         observe(NSWorkspace.activeSpaceDidChangeNotification, center: NSWorkspace.shared.notificationCenter) { [weak self] in
-            self?.dismiss(immediate: true)
+            self?.resetAfterEnvironmentChange()
         }
         observe(NSWorkspace.willSleepNotification, center: NSWorkspace.shared.notificationCenter) { [weak self] in
             self?.sleeping = true; self?.dismiss(immediate: true)
@@ -96,7 +102,7 @@ final class TopOverviewController {
             self?.sleeping = true; self?.dismiss(immediate: true)
         }
         for name in [NSWorkspace.didWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
-            observe(name, center: NSWorkspace.shared.notificationCenter) { [weak self] in self?.sleeping = false; self?.hover.dismiss(); self?.tick() }
+            observe(name, center: NSWorkspace.shared.notificationCenter) { [weak self] in self?.sleeping = false; self?.resetAfterEnvironmentChange() }
         }
         for name in [NSMenu.didBeginTrackingNotification, NSMenu.didEndTrackingNotification] {
             let token = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
@@ -119,13 +125,14 @@ final class TopOverviewController {
 
     func setEnabled(_ value: Bool) {
         let settings = preferences.settings
-        let sizeChanged = previousSettings.topOverviewHeightPercent != settings.topOverviewHeightPercent
+        let sizeChanged = previousSettings.topOverviewHeightPercent != settings.topOverviewHeightPercent ||
+            previousSettings.topOverviewPanelWidthPercent != settings.topOverviewPanelWidthPercent
         let regionChanged = previousSettings.topOverviewPosition != settings.topOverviewPosition ||
             previousSettings.topOverviewWidthPercent != settings.topOverviewWidthPercent ||
             previousSettings.topOverviewDepth != settings.topOverviewDepth || previousSettings.topOverviewDelay != settings.topOverviewDelay
         previousSettings = settings
         if screenCache.isEmpty || regionChanged || sizeChanged { refreshScreens() }
-        if sizeChanged, panel.isVisible, !closing,
+        if sizeChanged, resizeStart == nil, panel.isVisible, !closing,
            let screen = screenCache.first(where: { $0.id == activeScreen })?.screen {
             // Keep the top edge anchored and preserve hover/filter state.
             presentation.layout = layout(for: screen)
@@ -138,9 +145,13 @@ final class TopOverviewController {
             hover = TopOverviewHover(dwell: preferences.settings.topOverviewDelay)
             if let screen { hover.reveal(on: screen) }
         }
+        if regionChanged {
+            if hover.screenID == nil { hover.reset() }
+            if enabled && value { tick() }
+        }
         guard enabled != value else { return }
         enabled = value
-        timer?.invalidate(); timer = nil; clockInterval = nil
+        timer?.invalidate(); timer = nil; clockInterval = nil; wakeDeadline = nil
         pointerMonitors.forEach(NSEvent.removeMonitor); pointerMonitors.removeAll()
         if value {
             hover.reset()
@@ -183,26 +194,94 @@ final class TopOverviewController {
         return NSStringFromRect(screen.frame)
     }
 
-    private func layout(for screen: NSScreen) -> TopOverviewLayout {
+    private func resetAfterEnvironmentChange() {
+        dismiss(immediate: true)
+        refreshScreens()
+        hover.reset()
+        lastTrigger = nil
+        trackingMenus.removeAll()
+        tick()
+    }
+
+    private func layout(for screen: NSScreen, width: Double? = nil, height: Double? = nil) -> TopOverviewLayout {
         let menuInset = max(0, screen.frame.maxY - screen.visibleFrame.maxY)
         return TopOverviewLayout(screen: screen.frame, topInset: max(screen.safeAreaInsets.top, menuInset),
             notchInset: screen.safeAreaInsets.top, position: preferences.settings.topOverviewPosition,
             widthPercent: preferences.settings.topOverviewWidthPercent, triggerDepth: preferences.settings.topOverviewDepth,
-            heightPercent: preferences.settings.topOverviewHeightPercent)
+            heightPercent: height ?? preferences.settings.topOverviewHeightPercent,
+            panelWidthPercent: width ?? preferences.settings.topOverviewPanelWidthPercent)
     }
 
     private func refreshScreens() {
         screenCache = NSScreen.screens.map { ($0, screenID($0), layout(for: $0)) }
     }
 
+    private func resize(_ event: OverviewResizeEvent) {
+        guard enabled, !sleeping, panel.isVisible, !closing,
+              let screen = screenCache.first(where: { $0.id == activeScreen })?.screen else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let size: (width: Double, height: Double)
+        let commit: Bool
+        switch event {
+        case .begin(let point):
+            resizeStart = (point, presentation.layout)
+            resizeBudget = OverviewMotionBudget()
+            previewPointerOrigin = nil
+            interactionGraceUntil = 0
+            hover.reveal(on: screenID(screen))
+            reconcileClock()
+            return
+        case .reset:
+            size = (100, 32)
+            commit = true
+        case .drag(let point), .finish(let point):
+            guard let start = resizeStart else { return }
+            if case .finish = event { commit = true } else { commit = false }
+            guard commit || resizeBudget.accept(time: now, motion: true) else { return }
+            let delta = CGPoint(x: point.x - start.mouse.x, y: point.y - start.mouse.y)
+            if delta == .zero && presentation.layout == start.layout {
+                if commit { resizeStart = nil; tick() }
+                return
+            }
+            size = start.layout.resized(screen: screen.frame, delta: delta)
+        }
+        let next = layout(for: screen, width: size.width, height: size.height)
+        if next != presentation.layout {
+            let changedMode = presentation.layout.iconsOnly != next.iconsOnly
+            presentation.layout = next
+            panel.setFrame(next.panel, display: false)
+            if changedMode { store.setOverviewVisible(true, previews: !next.iconsOnly) }
+        }
+        if commit {
+            resizeStart = nil
+            preferences.update { settings in
+                settings.topOverviewPanelWidthPercent = size.width
+                settings.topOverviewHeightPercent = size.height
+            }
+            refreshScreens()
+            interactionGraceUntil = now + 0.35
+            tick()
+        }
+    }
+
     private func pointerEvent(_ event: NSEvent) {
-        guard motionBudget.accept(time: event.timestamp, motion: event.type == .mouseMoved) else { return }
+        guard enabled, !sleeping, resizeStart == nil else { return }
+        let point = NSEvent.mouseLocation
+        let trigger = screenCache.first { $0.layout.containsTrigger(point) }?.id
+        // Never discard the last movement into the menu bar, or the short
+        // exit that rearms a dismissed panel, even within a single frame.
+        guard trigger != lastTrigger || motionBudget.accept(time: event.timestamp, motion: event.type == .mouseMoved) else { return }
         tick()
     }
 
     private func tick() {
         guard enabled, !sleeping else { return }
         defer { reconcileClock() }
+        if resizeStart != nil {
+            // Recover if AppKit drops mouseUp during an interrupted drag.
+            if NSEvent.pressedMouseButtons & 1 == 0 { resize(.finish(NSEvent.mouseLocation)) }
+            return
+        }
         if hover.screenID != nil && !panel.isVisible && !closing {
             hover.reset(); activeScreen = nil; presentation.visible = false
             stopObservingDismissalKey()
@@ -215,8 +294,15 @@ final class TopOverviewController {
             interactionGraceUntil = 0
         }
         let trigger = screenCache.first { $0.layout.containsTrigger(mouse) }?.id
+        lastTrigger = trigger
         let inside = panel.isVisible && panel.frame.insetBy(dx: -6, dy: -10).contains(mouse)
         let dragging = NSEvent.pressedMouseButtons != 0
+        if let trigger, let activeScreen, trigger != activeScreen, panel.isVisible, !closing,
+           !dragging, trackingMenus.isEmpty, previewPointerOrigin == nil {
+            // Begin the destination display's dwell immediately, without
+            // waiting for the previous display's leave delay and fade.
+            dismiss(immediate: true, automatic: true)
+        }
         if closing, resumeDuringClose, inside, !dragging,
            let screen = screenCache.first(where: { $0.id == activeScreen })?.screen {
             show(on: screen, resetSelection: false)
@@ -224,7 +310,7 @@ final class TopOverviewController {
         }
         let now = ProcessInfo.processInfo.systemUptime
         let event = hover.update(trigger: trigger, insidePanel: inside, dragging: dragging,
-            interacting: panel.isVisible && (!trackingMenus.isEmpty || now < interactionGraceUntil), time: now)
+            interacting: !trackingMenus.isEmpty || (panel.isVisible && now < interactionGraceUntil), time: now)
         switch event {
         case .none: break
         case .hide: dismiss(automatic: true)
@@ -234,21 +320,24 @@ final class TopOverviewController {
     }
 
     private func reconcileClock() {
-        let interval: TimeInterval?
-        if !enabled || sleeping { interval = nil }
-        else if hover.needsClock { interval = 0.04 }
-        else if panel.isVisible && ProcessInfo.processInfo.systemUptime < interactionGraceUntil { interval = 0.5 }
-        else { interval = 0.20 }
-        // A lightweight fallback covers coalesced/missing events at menu-bar
-        // and screen boundaries. It reads cached geometry, never scans windows
-        // or captures previews while hidden; disabled/sleeping still stop it.
-        guard interval != clockInterval else { return }
-        timer?.invalidate(); timer = nil; clockInterval = interval
-        guard let interval else { return }
-        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.tick() }
+        let running = enabled && !sleeping
+        let deadline = running ? hover.deadline : nil
+        // Use a one-shot at the actual dwell/leave deadline. Idle fallback
+        // remains at five lightweight samples per second with no window scans.
+        let interval: TimeInterval? = !running || deadline != nil ? nil : 0.20
+        guard interval != clockInterval || wakeDeadline != deadline else { return }
+        timer?.invalidate(); timer = nil
+        clockInterval = interval; wakeDeadline = deadline
+        guard running else { return }
+        let delay = deadline.map { max(0.001, $0 - ProcessInfo.processInfo.systemUptime) } ?? 0.20
+        let timer = Timer(fire: Date(timeIntervalSinceNow: delay), interval: deadline == nil ? delay : 0, repeats: deadline == nil) { [weak self] fired in
+            MainActor.assumeIsolated {
+                guard let self, self.timer === fired else { return }
+                if deadline != nil { self.timer = nil; self.wakeDeadline = nil }
+                self.tick()
+            }
         }
-        timer.tolerance = min(0.02, interval / 8)
+        timer.tolerance = deadline == nil ? 0.02 : 0.002
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }
@@ -258,8 +347,9 @@ final class TopOverviewController {
         let token = phaseGeneration
         hideTask?.cancel(); hideTask = nil
         closing = false; resumeDuringClose = false
-        activeScreen = screenID(screen)
-        hover.reveal(on: activeScreen!)
+        let id = screenID(screen)
+        activeScreen = id
+        hover.reveal(on: id)
         let nextLayout = layout(for: screen)
         if presentation.layout != nextLayout { presentation.layout = nextLayout }
         if resetSelection {
@@ -286,12 +376,19 @@ final class TopOverviewController {
         let token = phaseGeneration
         interactionGraceUntil = 0
         previewPointerOrigin = nil
-        hover.dismiss(suppressReentry: !automatic)
+        resizeStart = nil
+        let point = NSEvent.mouseLocation
+        let overTrigger = screenCache.contains { $0.layout.containsTrigger(point) }
+        hover.dismiss(suppressReentry: !automatic && overTrigger)
+        lastTrigger = screenCache.first { $0.layout.containsTrigger(point) }?.id
         hideTask?.cancel(); hideTask = nil
         if presentation.visible { presentation.visible = false }
         panel.ignoresMouseEvents = true
         stopObservingDismissalKey()
-        guard panel.isVisible else { store.setOverviewVisible(false); reconcileClock(); return }
+        if !panel.isVisible {
+            closing = false; activeScreen = nil; trackingMenus.removeAll()
+            store.setOverviewVisible(false); reconcileClock(); return
+        }
         closing = true; resumeDuringClose = automatic
         if immediate { finishDismissal(); return }
         let simple = simpleMotion
