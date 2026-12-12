@@ -1,0 +1,10 @@
+{
+  "version": "0.22.0",
+  "build": 68,
+  "repository": "zdlla/WindowNest",
+  "minimumSystemVersion": "14.0",
+  "artifact": "WindowNest-0.22.0-universal.zip",
+  "sha256": "34a595cbd81ddf363d912444c4e119b4969b6c53558f5bbc6c40fe97f511cf9c",
+  "bytes": 9180348,
+  "notes": "新增工作日程（⌘4）、菜单栏入口和常驻小窗。可选择将任务写入系统日历，未授权时保存在本机。选用云端或共享日历时，任务、安排人和备注会按该日历的设置同步或共享。支持拖动右下角调整顶部速览的宽高，改善快速移入和连续呼出。"
+}

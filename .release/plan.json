@@ -1,45 +1,46 @@
 {
-  "version": "0.21.8",
+  "version": "0.22.0",
   "files": [
     {
-      "name": "WindowNest-0.21.8-universal.zip",
-      "bytes": 8833685,
-      "sha256": "877bc09a82bc1de1e7671616ba0751943a8e7b3e47230dae6023340d364d4018",
+      "name": "WindowNest-0.22.0-universal.zip",
+      "bytes": 9180348,
+      "sha256": "34a595cbd81ddf363d912444c4e119b4969b6c53558f5bbc6c40fe97f511cf9c",
       "parts": [
-        ".release-parts/WindowNest-0.21.8-universal.zip.part000",
-        ".release-parts/WindowNest-0.21.8-universal.zip.part001",
-        ".release-parts/WindowNest-0.21.8-universal.zip.part002",
-        ".release-parts/WindowNest-0.21.8-universal.zip.part003",
-        ".release-parts/WindowNest-0.21.8-universal.zip.part004",
-        ".release-parts/WindowNest-0.21.8-universal.zip.part005",
-        ".release-parts/WindowNest-0.21.8-universal.zip.part006",
-        ".release-parts/WindowNest-0.21.8-universal.zip.part007",
-        ".release-parts/WindowNest-0.21.8-universal.zip.part008",
-        ".release-parts/WindowNest-0.21.8-universal.zip.part009",
-        ".release-parts/WindowNest-0.21.8-universal.zip.part010",
-        ".release-parts/WindowNest-0.21.8-universal.zip.part011",
-        ".release-parts/WindowNest-0.21.8-universal.zip.part012",
-        ".release-parts/WindowNest-0.21.8-universal.zip.part013",
-        ".release-parts/WindowNest-0.21.8-universal.zip.part014",
-        ".release-parts/WindowNest-0.21.8-universal.zip.part015",
-        ".release-parts/WindowNest-0.21.8-universal.zip.part016",
-        ".release-parts/WindowNest-0.21.8-universal.zip.part017"
+        ".release-parts/WindowNest-0.22.0-universal.zip.part000",
+        ".release-parts/WindowNest-0.22.0-universal.zip.part001",
+        ".release-parts/WindowNest-0.22.0-universal.zip.part002",
+        ".release-parts/WindowNest-0.22.0-universal.zip.part003",
+        ".release-parts/WindowNest-0.22.0-universal.zip.part004",
+        ".release-parts/WindowNest-0.22.0-universal.zip.part005",
+        ".release-parts/WindowNest-0.22.0-universal.zip.part006",
+        ".release-parts/WindowNest-0.22.0-universal.zip.part007",
+        ".release-parts/WindowNest-0.22.0-universal.zip.part008",
+        ".release-parts/WindowNest-0.22.0-universal.zip.part009",
+        ".release-parts/WindowNest-0.22.0-universal.zip.part010",
+        ".release-parts/WindowNest-0.22.0-universal.zip.part011",
+        ".release-parts/WindowNest-0.22.0-universal.zip.part012",
+        ".release-parts/WindowNest-0.22.0-universal.zip.part013",
+        ".release-parts/WindowNest-0.22.0-universal.zip.part014",
+        ".release-parts/WindowNest-0.22.0-universal.zip.part015",
+        ".release-parts/WindowNest-0.22.0-universal.zip.part016",
+        ".release-parts/WindowNest-0.22.0-universal.zip.part017",
+        ".release-parts/WindowNest-0.22.0-universal.zip.part018"
       ]
     },
     {
-      "name": "WindowNest-0.21.8-source.zip",
-      "bytes": 1379933,
-      "sha256": "faf9384388850fcd2f828380d3283dd5fc28aa0e1d7d2ef28211ce94458cbb69",
+      "name": "WindowNest-0.22.0-source.zip",
+      "bytes": 1394411,
+      "sha256": "a10dea4b265646d21d8b9234a1cce41a3bc6241162dab0d79dcfaa12e92ee01a",
       "parts": [
-        ".release-parts/WindowNest-0.21.8-source.zip.part000",
-        ".release-parts/WindowNest-0.21.8-source.zip.part001",
-        ".release-parts/WindowNest-0.21.8-source.zip.part002"
+        ".release-parts/WindowNest-0.22.0-source.zip.part000",
+        ".release-parts/WindowNest-0.22.0-source.zip.part001",
+        ".release-parts/WindowNest-0.22.0-source.zip.part002"
       ]
     },
     {
       "name": "update-manifest.json",
-      "bytes": 467,
-      "sha256": "0d6bf8dde437fd062be2ab28a014883f41510407bb10fb0bb91ab3b92484db83",
+      "bytes": 597,
+      "sha256": "22679ac2e7301805997904c19ae4d0f5eb09c7f9aaca88a291cb07f8f673b210",
       "parts": [
         ".release-parts/update-manifest.json.part000"
       ]
@@ -47,7 +48,7 @@
     {
       "name": "update-manifest.sig",
       "bytes": 89,
-      "sha256": "855ea57c8c32322a5aa2fb38541626367e4428c55d4d9f399de44252190048d3",
+      "sha256": "17db3311d325d44c72bd6761ae70105bf451b73c2db521e058090e5379347a83",
       "parts": [
         ".release-parts/update-manifest.sig.part000"
       ]
@@ -55,7 +56,7 @@
     {
       "name": "SHA256SUMS.txt",
       "bytes": 366,
-      "sha256": "148335c95794756f8fd64f0f75bdce8cbfda9e81476675b5b76514a1752000b1",
+      "sha256": "67a8bd0d013e72f1ee28e36f1d9a8cbc402af6ba37f1f2ac2bf51599085cb020",
       "parts": [
         ".release-parts/SHA256SUMS.txt.part000"
       ]
