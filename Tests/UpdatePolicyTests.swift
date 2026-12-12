@@ -23,13 +23,16 @@ import CryptoKit
         rejects { try UpdatePolicy.verifyArchive(archive,manifest:verified) }
         let good="https://github.com/zdlla/WindowNest/releases/download/v0.20.0/WindowNest-0.20.0-universal.zip"
         _=try UpdatePolicy.downloadURL(good,tag:"v0.20.0",name:manifest.artifact)
-        for bad in [good.replacingOccurrences(of:"https:",with:"http:"),good.replacingOccurrences(of:"github.com",with:"other.example"),good+"?redirect=1",good.replacingOccurrences(of:"zdlla/WindowNest",with:"other/WindowNest")] {
+        for bad in [good.replacingOccurrences(of:"https:",with:"http:"),good.replacingOccurrences(of:"github.com",with:"other.example"),good+"?redirect=1",good+"#section",good.replacingOccurrences(of:"github.com/",with:"github.com:8443/"),good.replacingOccurrences(of:"zdlla/WindowNest",with:"other/WindowNest")] {
             rejects { _=try UpdatePolicy.downloadURL(bad,tag:"v0.20.0",name:manifest.artifact) }
         }
         precondition(ReleaseVersion("0.20.0")!>ReleaseVersion("0.19.9")!)
         precondition(ReleaseVersion("0.20.10")!>ReleaseVersion("0.20.9")!)
         precondition(ReleaseVersion("v0.20.0")==ReleaseVersion("0.20.0"))
         for invalid in ["0.20","1..0","1.0.0-beta","../1.0.0","1.2.-1"] { precondition(ReleaseVersion(invalid)==nil) }
+        precondition(UpdatePolicy.minimumOS("14.0")?.majorVersion==14)
+        precondition(UpdatePolicy.minimumOS("14.2.1")?.patchVersion==1)
+        for bad in ["14","14..0","14.-2","14.bad.1","14.2.1.0"] { precondition(UpdatePolicy.minimumOS(bad)==nil) }
         print("Passed version ordering, signed manifests, wrong-key/tamper rejection, archive hashes and pinned release URLs")
     }
 }

@@ -23,12 +23,12 @@ import UniformTypeIdentifiers
     }
 
     func image(for url:URL,directory:Bool)->NSImage {
-        let asset=Self.assetName(for:url.pathExtension,directory:directory)
+        let asset=directory ? "folder" : Self.assetName(for:url.pathExtension,directory:false) ?? "generic"
         let type:UTType=directory ? .folder : UTType(filenameExtension:url.pathExtension) ?? .data
-        let key=(asset.map { "bundled:\($0)" } ?? "system:\(type.identifier)") as NSString
+        let key="bundled:\(asset)" as NSString
         if let image=cache.object(forKey:key) { return image }
         let original:NSImage
-        if let asset,let location=assetDirectory?.appendingPathComponent(asset+".png"),let image=NSImage(contentsOf:location) {
+        if let location=assetDirectory?.appendingPathComponent(asset+".png"),let image=NSImage(contentsOf:location) {
             original=image
         } else { original=NSWorkspace.shared.icon(for:type) }
         guard let bitmap=NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:96,pixelsHigh:96,bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,bytesPerRow:0,bitsPerPixel:0),
@@ -36,7 +36,7 @@ import UniformTypeIdentifiers
         NSGraphicsContext.saveGraphicsState();NSGraphicsContext.current=context;context.imageInterpolation = .high
         NSColor.clear.setFill();NSRect(x:0,y:0,width:96,height:96).fill(using:.copy)
         original.draw(in:NSRect(x:0,y:0,width:96,height:96));NSGraphicsContext.restoreGraphicsState()
-        let image=NSImage(size:NSSize(width:48,height:48));image.addRepresentation(bitmap)
+        let image=NSImage(size:NSSize(width:48,height:48));image.addRepresentation(bitmap);image.isTemplate=false
         cache.setObject(image,forKey:key,cost:96*96*4);return image
     }
     func menuImage(for extensionName:String)->NSImage {

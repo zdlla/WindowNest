@@ -2,7 +2,7 @@ import AppKit
 
 /// Display-sized, decoded local images. Follows Nuke's processing-before-cache
 /// approach, using CoreGraphics and the existing MIT LRU instead of a network
-/// image pipeline. Called on WindowService's serial queue; LRU reads are safe.
+/// image pipeline. AppKit image decoding runs on main; LRU pruning is locked.
 final class WindowIconCache {
     struct Key: Hashable { let pid: Int32; let bundleID: String }
     static let pixels = 96

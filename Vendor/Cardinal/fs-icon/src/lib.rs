@@ -254,7 +254,7 @@ mod tests {
     #[test]
     #[ignore = "local speed test"]
     fn test_icon_generation_for_qq_images() {
-        let dir = "/Users/0ldm/Library/Containers/com.tencent.qq/Data/Library/Application Support/QQ/nt_qq_f0d0b80219b392fd75eeb26a6a67027c/nt_data/Pic/2025-06/Ori/";
+        let Some(dir) = std::env::var_os("CARDINAL_TEST_IMAGE_DIR") else { return };
         let entries = std::fs::read_dir(dir).expect("failed to read QQ image directory");
 
         let mut ns_total: Duration = Duration::default();

@@ -16,6 +16,19 @@ enum DesktopBoxFileError: LocalizedError {
 
 /// Explicit user operations only. No automatic cleanup, overwrite or traversal.
 enum DesktopBoxFileOperations {
+    static func trash(_ source:URL,in directory:URL,
+        recycle:(URL)throws->Void = { try FileManager.default.trashItem(at:$0,resultingItemURL:nil) })throws {
+        let root=directory.standardizedFileURL.resolvingSymlinksInPath()
+        guard source.isFileURL,source.standardizedFileURL.path != root.path,
+              source.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath()==root else {
+            throw DesktopBoxFileError.outsideFolder
+        }
+        // Keep a final symlink as a link. Never recycle its target or the bound
+        // root folder, and never fall back to permanent deletion.
+        let item=root.appendingPathComponent(source.lastPathComponent)
+        guard exists(item) else { throw DesktopBoxFileError.outsideFolder }
+        try recycle(item)
+    }
     static func validateName(_ name:String)throws {
         guard !name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty, name != ".", name != "..",
               !name.contains("/"), !name.contains(":"), name.rangeOfCharacter(from:.controlCharacters) == nil else {
@@ -81,6 +94,29 @@ enum DesktopBoxFileOperations {
         return target
     }
 
+    static func copy(_ source:URL,into folder:URL)throws->URL {
+        let fm=FileManager.default,root=folder.standardizedFileURL.resolvingSymlinksInPath()
+        guard source.isFileURL,folder.isFileURL,exists(source),(try root.resourceValues(forKeys:[.isDirectoryKey])).isDirectory==true else { throw DesktopBoxFileError.outsideFolder }
+        let values=try source.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey])
+        let resolved=source.resolvingSymlinksInPath()
+        if values.isDirectory==true,values.isSymbolicLink != true,
+           resolved.path=="/" || root.path==resolved.path || root.path.hasPrefix(resolved.path+"/") { throw DesktopBoxFileError.recursiveMove }
+        let ext=values.isDirectory==true ? "" : source.pathExtension
+        let stem=ext.isEmpty ? source.lastPathComponent : source.deletingPathExtension().lastPathComponent
+        let staging=root.appendingPathComponent(".windownest-copy-\(UUID())",isDirectory:true)
+        try fm.createDirectory(at:staging,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
+        defer { try? fm.removeItem(at:staging) }
+        let staged=staging.appendingPathComponent(source.lastPathComponent)
+        try fm.copyItem(at:source,to:staged)
+        for attempt in 0..<10000 {
+            let name=attempt==0 ? source.lastPathComponent : stem+" \(attempt+1)"+(ext.isEmpty ? "" : "."+ext)
+            let target=root.appendingPathComponent(name)
+            let result=staged.path.withCString { from in target.path.withCString { to in renamex_np(from,to,UInt32(RENAME_EXCL)) } }
+            if result==0 { return target };if errno==EEXIST { continue }
+            throw POSIXError(POSIXErrorCode(rawValue:errno) ?? .EIO)
+        }
+        throw DesktopBoxFileError.collision
+    }
     static func move(_ source: URL, into folder: URL) throws -> URL {
         guard source.isFileURL, folder.isFileURL else { throw DesktopBoxFileError.outsideFolder }
         let fm = FileManager.default

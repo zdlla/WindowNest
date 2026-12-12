@@ -1,25 +1,26 @@
 #!/bin/sh
 set -eu
 umask 077
-pid="$1"; package="$2"; target="$3"; work="$4"
+mode="${5:-}"; pid="$1"; package="$2"; target="$3"; work="$4"
 case "$package" in "$work"/payload/*.app) ;; *) exit 2 ;; esac
 case "$target" in /*.app) ;; *) exit 2 ;; esac
 [ ! -L "$target" ] || exit 2
 parent=$(/usr/bin/dirname "$target")
-stage="$parent/.WindowNest-update-$$.app"
-previous="$parent/.WindowNest-rollback-$$.app"
+swap=$(/usr/bin/mktemp -d "$parent/.WindowNest-swap.XXXXXXXX")
+stage="$swap/new.app"
+previous="$swap/previous.app"
 finish() {
     result=$?
     trap - EXIT
     if [ "$result" -ne 0 ]; then
         if [ -d "$previous" ]; then
-            /bin/rm -rf "$target"
+            if [ -e "$target" ]; then /bin/mv "$target" "$swap/rejected.app"; fi
             /bin/mv "$previous" "$target"
         fi
         printf '%s\n' 'Update failed; the previous application and all user data were retained.' > "$work/install-error.txt"
-        if [ "${5:-}" != "--no-launch" ]; then /usr/bin/open "$target" || true; fi
+        if [ "$mode" != "--no-launch" ]; then /usr/bin/open "$target" || true; fi
     fi
-    /bin/rm -rf "$stage"
+    if [ ! -e "$previous" ]; then /bin/rm -rf "$swap"; fi
     exit "$result"
 }
 trap finish EXIT
@@ -35,10 +36,11 @@ done
 /usr/bin/ditto -c -k --sequesterRsrc --keepParent "$target" "$work/previous.zip"
 /bin/mv "$target" "$previous"
 /bin/mv "$stage" "$target"
-if [ "${5:-}" != "--no-launch" ]; then /usr/bin/open "$target"; fi
+/usr/bin/codesign --verify --deep --strict "$target"
+if [ "$mode" != "--no-launch" ]; then /usr/bin/open "$target"; fi
+printf '%s\n' installed > "$work/status.txt"
 /bin/rm -rf "$previous" "$package"
 /bin/rm -f "$work/update.zip"
-printf '%s\n' installed > "$work/status.txt"
 updates=$(/usr/bin/dirname "$work")
 for obsolete in "$updates"/*.noindex; do
     [ "$obsolete" != "$work" ] || continue

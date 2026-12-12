@@ -7,17 +7,19 @@ private struct LiquidControlFeedback<S: InsettableShape>: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var enabled
     @LocalState private var hovered = false
-    private var active: Bool { hovered && enabled && preferences.settings.effects.usesGlass }
+    private var active: Bool { hovered && enabled }
+    private var glass: Bool { active && preferences.settings.effectiveEffects.usesGlass }
     func body(content: Content) -> some View {
         content
             .overlay(shape.strokeBorder(
                 LinearGradient(colors: [.white.opacity(0.5), .white.opacity(0.05), .white.opacity(0.20)],
                     startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.8)
-                .opacity(active ? 1 : 0).allowsHitTesting(false))
-            .brightness(active ? 0.025 : 0)
-            .shadow(color: .black.opacity(active ? 0.10 : 0), radius: active ? 7 : 0, y: active ? 3 : 0)
-            .scaleEffect(active && !reduceMotion ? 1.025 : 1)
-            .animation(reduceMotion ? .easeOut(duration: 0.10) : .spring(response: 0.30, dampingFraction: 0.94), value: active)
+                .opacity(glass ? 1 : 0).allowsHitTesting(false))
+            .overlay(shape.fill(.primary.opacity(active && !glass ? 0.055 : 0)).allowsHitTesting(false))
+            .brightness(glass ? 0.025 : 0)
+            .shadow(color: .black.opacity(glass ? 0.10 : 0), radius: glass ? 7 : 0, y: glass ? 3 : 0)
+            .scaleEffect(glass && !reduceMotion ? 1.025 : 1)
+            .animation(WorkspaceMotion.hover(reduceMotion || preferences.settings.effectiveEffects == .minimal), value: active)
             .onHover { hovered = $0 }
     }
 }

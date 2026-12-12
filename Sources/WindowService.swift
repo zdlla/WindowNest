@@ -31,6 +31,7 @@ final class WindowService: @unchecked Sendable {
     private let focusTicket = WindowFocusTicket()
     private let nativeFocus = NativeWindowFocus()
     private var observedWindows: [pid_t: [AXUIElement]] = [:]
+    private var pendingCreatedWindows:[pid_t:[AXUIElement]]=[:]
     private var observers: [pid_t: AXObserver] = [:]
     private let crossSpace = CrossSpaceWindowAccess()
     private var discoveryRotation = 0
@@ -39,7 +40,7 @@ final class WindowService: @unchecked Sendable {
     private var discoveryBudget = WindowDiscoveryBudget()
     private let icons = WindowIconCache()
     var onWindowsChanged: (() -> Void)?
-    private var changeGeneration: UInt64 = 0
+    private var pendingChange:DispatchWorkItem?
 
     func scan(completion: @escaping ([WindowRecord], [String]) -> Void) {
         let screens = Self.visibleScreenFrames()
@@ -49,7 +50,7 @@ final class WindowService: @unchecked Sendable {
         }.map { app in
             let bundle = app.bundleIdentifier ?? ""
             return (app.processIdentifier, app.localizedName ?? "应用", bundle,
-                icons.cached(pid: app.processIdentifier, bundleID: bundle) ?? app.icon ?? NSImage(), app.isHidden)
+                icons.image(pid:app.processIdentifier,bundleID:bundle,source:icons.cached(pid:app.processIdentifier,bundleID:bundle) ?? app.icon ?? NSImage()), app.isHidden)
         }
         queue.async { [self] in
             controlAccess.visibleScreens = screens
@@ -71,14 +72,15 @@ final class WindowService: @unchecked Sendable {
             discoveryRotation = apps.isEmpty ? 0 : (start + 1) % apps.count
             let orderedApps = Array(apps.dropFirst(start)) + Array(apps.prefix(start))
             for (pid, name, bundleID, sourceIcon, hidden) in orderedApps {
-                let icon = icons.image(pid: pid, bundleID: bundleID, source: sourceIcon)
+                let icon = sourceIcon
                 let app = AXUIElementCreateApplication(pid)
                 AXUIElementSetMessagingTimeout(app, 0.25)
                 var raw: CFTypeRef?
                 let result = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &raw)
                 if result != .success && result != .noValue && result != .attributeUnsupported { unavailable.append(name) }
                 let listedWindows = raw as? [AXUIElement] ?? []
-                let remembered = identities.filter { $0.0 == pid }.map { $0.1 } + (observedWindows[pid] ?? [])
+                let created = pendingCreatedWindows[pid] ?? []
+                let remembered = identities.filter { $0.0 == pid }.map { $0.1 } + (observedWindows[pid] ?? []) + (pendingCreatedWindows.removeValue(forKey:pid) ?? [])
                 let published = PublishedWindowMerge.unique([
                     listedWindows,
                     Self.windowAttribute(app, kAXFocusedWindowAttribute),
@@ -140,6 +142,7 @@ final class WindowService: @unchecked Sendable {
                     // Never guess a preview when more than one window has the same geometry.
                     let titled = candidates.filter { !$0.title.isEmpty && $0.title == title }
                     let directID = resolvedByID.first { CFEqual($0.value, element) }?.key ?? crossSpace.identifier(of: element)
+                    if created.contains(where:{CFEqual($0,element)}),let directID {destroyedWindowIDs[directID]=nil}
                     let direct = directID.flatMap { id in cgEntries.first { $0.pid == pid && $0.id == id } }
                     let match = direct ?? (titled.count == 1 ? titled.first : (candidates.count == 1 ? candidates.first : nil))
                     if let match { covered.insert(match.id) }
@@ -184,10 +187,16 @@ final class WindowService: @unchecked Sendable {
                         controls: WindowControlCapabilities()))
                 }
                 let liveElements = fresh.filter { $0.0 == pid }.map { $0.1 }
+                if let observer=observers[pid] {
+                    for old in observedWindows[pid] ?? [] where !liveElements.contains(where:{CFEqual(old,$0)}) {
+                        AXObserverRemoveNotification(observer,old,kAXUIElementDestroyedNotification as CFString)
+                    }
+                }
                 for element in liveElements { remember(element, pid: pid) }
                 observedWindows[pid] = liveElements
             }
-            identities = fresh
+            rows = WindowRecord.normalizedCatalog(rows)
+            identities = rows.compactMap { row in row.element.map { (row.pid,$0,row.id) } }
             controlAccess.prune(keeping: fresh.map { $0.1 })
             rows.sort {
                 if $0.appName != $1.appName { return $0.appName.localizedStandardCompare($1.appName) == .orderedAscending }
@@ -515,40 +524,52 @@ final class WindowService: @unchecked Sendable {
         DispatchQueue.main.async { running.unhide(); running.activate(options: []) }
     }
 
+    func applicationTerminated(pid:pid_t) {
+        queue.async { [weak self] in
+            guard let self else {return}
+            if let observer=self.observers.removeValue(forKey:pid) {
+                WindowObservationInbox.unregister(key:WindowObservationInbox.key(observer))
+                CFRunLoopRemoveSource(CFRunLoopGetMain(),AXObserverGetRunLoopSource(observer),.commonModes)
+            }
+            self.observedWindows[pid]=nil;self.pendingCreatedWindows[pid]=nil
+            self.identities.removeAll{$0.0==pid};self.lastRows.removeAll{$0.pid==pid}
+            self.destroyedWindowIDs=self.destroyedWindowIDs.filter{$0.value != pid}
+        }
+    }
+
     private func reconcileObservers(pids: Set<pid_t>) {
         for pid in Array(observers.keys) where !pids.contains(pid) {
-            if let observer = observers.removeValue(forKey: pid) { CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes) }
-            observedWindows[pid] = nil
+            if let observer = observers.removeValue(forKey: pid) {
+                WindowObservationInbox.unregister(key:WindowObservationInbox.key(observer))
+                CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+            }
+            observedWindows[pid] = nil;pendingCreatedWindows[pid]=nil
         }
         for pid in pids where observers[pid] == nil {
             var observer: AXObserver?
-            guard AXObserverCreate(pid, { _, element, notification, context in
-                guard let context else { return }
-                let service = Unmanaged<WindowService>.fromOpaque(context).takeUnretainedValue()
-                service.queue.async {
-                    var pid: pid_t = 0; AXUIElementGetPid(element, &pid)
-                    if notification as String == kAXUIElementDestroyedNotification as String {
-                        // A destroyed element may no longer answer GetPid.
-                        // CFEqual still identifies the exact remembered node.
-                        service.retire(element)
-                        service.notifyWindowsChanged()
-                        return
-                    }
-                    let windows = WindowService.string(element, kAXRoleAttribute) == kAXWindowRole as String ? [element] :
-                        WindowService.windowAttribute(element, kAXFocusedWindowAttribute) + WindowService.windowAttribute(element, kAXMainWindowAttribute)
-                    for window in windows {
-                        if notification as String == kAXWindowCreatedNotification as String,
-                           let id = service.crossSpace.identifier(of: window) { service.destroyedWindowIDs[id] = nil }
-                        service.remember(window, pid: pid)
-                    }
-                    service.notifyWindowsChanged()
-                }
+            guard AXObserverCreate(pid, { observer, element, notification, _ in
+                WindowObservationInbox.receive(key:WindowObservationInbox.key(observer),element:element,notification:notification as String)
             }, &observer) == .success, let observer else { continue }
+            let inbox=WindowObservationInbox(queue:queue) { [weak self] events in
+                guard let self else {return}
+                for event in events {
+                    if event.destroyed {self.retire(event.element);continue}
+                    // Preserve newly created handles until the next inventory,
+                    // with no remote AX messaging in the notification handler.
+                    if !(self.pendingCreatedWindows[pid] ?? []).contains(where:{CFEqual($0,event.element)}) {
+                        if (self.pendingCreatedWindows[pid]?.count ?? 0)>=256 {self.pendingCreatedWindows[pid]?.removeFirst()}
+                        self.pendingCreatedWindows[pid,default:[]].append(event.element)
+                    }
+                }
+                // Focus/main changes need only a coalesced refresh; querying
+                // remote AX hierarchies for every notification is unnecessary.
+                self.notifyWindowsChanged()
+            }
+            WindowObservationInbox.register(inbox,key:WindowObservationInbox.key(observer))
             let app = AXUIElementCreateApplication(pid)
             AXUIElementSetMessagingTimeout(app, 0.2)
-            let context = Unmanaged.passUnretained(self).toOpaque()
             for notification in [kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification] {
-                AXObserverAddNotification(observer, app, notification as CFString, context)
+                AXObserverAddNotification(observer, app, notification as CFString, nil)
             }
             observers[pid] = observer
             CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
@@ -558,7 +579,7 @@ final class WindowService: @unchecked Sendable {
         guard !(observedWindows[pid] ?? []).contains(where: { CFEqual($0, element) }) else { return }
         observedWindows[pid, default: []].append(element)
         if let observer = observers[pid] {
-            AXObserverAddNotification(observer, element, kAXUIElementDestroyedNotification as CFString, Unmanaged.passUnretained(self).toOpaque())
+            AXObserverAddNotification(observer, element, kAXUIElementDestroyedNotification as CFString, nil)
         }
     }
     private func retire(_ element: AXUIElement) {
@@ -566,18 +587,24 @@ final class WindowService: @unchecked Sendable {
             if let id = row.cgID { destroyedWindowIDs[id] = row.pid }
         }
         for key in Array(observedWindows.keys) { observedWindows[key]?.removeAll { CFEqual($0, element) } }
+        for key in Array(pendingCreatedWindows.keys) { pendingCreatedWindows[key]?.removeAll {CFEqual($0,element)} }
         identities.removeAll { CFEqual($0.1, element) }
     }
     private func notifyWindowsChanged() {
-        changeGeneration &+= 1
-        let token = changeGeneration
-        queue.asyncAfter(deadline: .now() + 0.08) { [weak self] in
-            guard let self, self.changeGeneration == token else { return }
-            DispatchQueue.main.async { self.onWindowsChanged?() }
+        // One scheduled notification for a burst; all state lives on queue.
+        guard pendingChange == nil else {return}
+        let work=DispatchWorkItem { [weak self] in
+            guard let self else {return};self.pendingChange=nil
+            DispatchQueue.main.async { [weak self] in self?.onWindowsChanged?() }
         }
+        pendingChange=work;queue.asyncAfter(deadline:.now()+0.08,execute:work)
     }
     deinit {
-        for observer in observers.values { CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes) }
+        pendingChange?.cancel()
+        for observer in observers.values {
+            WindowObservationInbox.unregister(key:WindowObservationInbox.key(observer))
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+        }
     }
     private static func windowAttribute(_ app: AXUIElement, _ key: String) -> [AXUIElement] {
         guard let item = value(app, key), CFGetTypeID(item) == AXUIElementGetTypeID() else { return [] }

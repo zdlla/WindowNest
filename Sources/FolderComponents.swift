@@ -47,7 +47,7 @@ struct FolderPreviewGrid: View {
     @EnvironmentObject private var preferences: AppearanceStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @LocalState private var stackHovered = false
-    private var fan: Bool { stackHovered && !reduceMotion && preferences.settings.effects != .minimal }
+    private var fan: Bool { stackHovered && !reduceMotion && preferences.settings.effectiveEffects != .minimal }
     @Environment(\.workspaceAccent) private var accent
     @ObservedObject var library: AppLibraryStore
     let folder: AppFolder
@@ -110,7 +110,7 @@ struct FolderSurface: View {
     var panelBorder = false
     var body: some View {
         Group {
-            if panelBorder && !reduceTransparency && preferences.settings.effects != .minimal {
+            if panelBorder && !reduceTransparency && preferences.settings.effectiveEffects != .minimal {
                 RoundedRectangle(cornerRadius: radius, style: .continuous).fill(.regularMaterial)
                     .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous)
                         .fill(WorkspaceStyle.surface.opacity(colorScheme == .dark ? 0.12 : 0.40)))

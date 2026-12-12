@@ -21,6 +21,13 @@ extension ThemeAccent {
     }
     var color: Color { Color(nsColor: nsColor) }
 }
+private struct WorkspaceCompatibilityKey:EnvironmentKey {static let defaultValue=true}
+extension EnvironmentValues {
+    var workspaceCompatibility:Bool {
+        get {self[WorkspaceCompatibilityKey.self]}
+        set {self[WorkspaceCompatibilityKey.self]=newValue}
+    }
+}
 private struct WorkspaceAccentKey: EnvironmentKey {
     static let defaultValue = Color(nsColor: .controlAccentColor)
 }
@@ -76,6 +83,7 @@ struct ThemedWorkspace<Content: View>: View {
     let content: Content
     var body: some View {
         content.environmentObject(preferences).environment(\.workspaceAccent, preferences.settings.accent.color)
+            .environment(\.workspaceCompatibility, preferences.settings.compatibilityMode)
             .tint(preferences.settings.accent.color).accentColor(preferences.settings.accent.color)
     }
 }
@@ -111,10 +119,17 @@ struct WorkspaceSettingsView: View {
                 }
             } header: { Text("外观") }
             Section {
+                Toggle("兼容优先模式", isOn:binding(\.compatibilityMode))
+                Text("使用不透明外观和应用图标，暂停窗匣的实时玻璃、背景模糊与窗口截图。窗口切换和文件操作仍可使用。")
+                    .font(.system(size:12)).foregroundStyle(WorkspaceStyle.secondary)
+            } header:{Text("显示兼容性")} footer:{
+                Text("排查系统显示异常期间建议保持开启。原有主题、特效和缩略图偏好保留，关闭此选项后恢复。")
+            }
+            Section {
                 Picker("整体特效", selection: binding(\.effects)) {
                     ForEach(WorkspaceEffects.allCases) { Text($0.title).tag($0) }
-                }.pickerStyle(.segmented)
-                Text(preferences.settings.effects.detail).font(.system(size: 12)).foregroundStyle(WorkspaceStyle.secondary)
+                }.pickerStyle(.segmented).disabled(preferences.settings.compatibilityMode)
+                Text(preferences.settings.compatibilityMode ? "兼容模式使用简洁外观，关闭后恢复所选特效。" : preferences.settings.effects.detail).font(.system(size: 12)).foregroundStyle(WorkspaceStyle.secondary)
                 HStack(spacing: 12) {
                     Image(systemName: "square.stack.3d.up.fill").font(.system(size: 26)).foregroundStyle(preferences.settings.accent.color)
                     VStack(alignment: .leading, spacing: 3) {
@@ -126,12 +141,12 @@ struct WorkspaceSettingsView: View {
                 Text("始终尊重系统的“减少动态效果”和“减少透明度”设置。")
             }
             Section {
-                Toggle("显示窗口缩略图", isOn: binding(\.previewsEnabled))
+                Toggle("显示窗口缩略图", isOn: binding(\.previewsEnabled)).disabled(preferences.settings.compatibilityMode)
                 Text(windows.previewStatus).font(.system(size: 12)).foregroundStyle(WorkspaceStyle.secondary)
-                if !windows.previewPermissionGranted {
+                if !preferences.settings.compatibilityMode && !windows.previewPermissionGranted {
                     Button("授权屏幕录制…") { windows.requestPreviewPermission() }.libraryButton()
                 }
-            } header: { Text("窗口") } footer: { Text("默认开启。缩略图仅在窗口页或顶部速览可见时生成，保存在内存中。") }
+            } header: { Text("窗口") } footer: { Text("兼容模式下使用应用图标。关闭兼容模式后，缩略图仅在窗口页或顶部速览可见时生成，保存在内存中。") }
             Section {
                 Toggle("启用顶部窗口速览", isOn: binding(\.topOverviewEnabled))
                 if preferences.settings.topOverviewEnabled {

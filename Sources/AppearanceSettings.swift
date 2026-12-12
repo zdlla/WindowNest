@@ -37,6 +37,9 @@ struct AppearanceSettings: Codable, Equatable {
     var accent: ThemeAccent = .system
     var appearance: ThemeAppearance = .system
     var effects: WorkspaceEffects = .soft
+    // Conservative default also applies when reading older preferences.
+    var compatibilityMode = true
+    var effectiveEffects:WorkspaceEffects {compatibilityMode ? .minimal : effects}
     var previewsEnabled = true
     var topOverviewEnabled = false
     var topOverviewPosition: TopOverviewPosition = .center
@@ -53,7 +56,7 @@ struct AppearanceSettings: Codable, Equatable {
     var topOverviewEdgeTrigger = true
     init() {}
     private enum CodingKeys: String, CodingKey {
-        case version, accent, appearance, effects, previewsEnabled, topOverviewEnabled
+        case version, accent, appearance, effects, compatibilityMode, previewsEnabled, topOverviewEnabled
         case topOverviewPosition, topOverviewWidthPercent, topOverviewDepth, topOverviewDelay, topOverviewHeightPercent
         case globalShortcutEnabled, globalShortcut, shortcutSingleKey, topOverviewEdgeTrigger
         case commandControlShortcutEnabled
@@ -65,6 +68,7 @@ struct AppearanceSettings: Codable, Equatable {
         accent = try c.decodeIfPresent(ThemeAccent.self, forKey: .accent) ?? .system
         appearance = try c.decodeIfPresent(ThemeAppearance.self, forKey: .appearance) ?? .system
         effects = try c.decodeIfPresent(WorkspaceEffects.self, forKey: .effects) ?? .soft
+        compatibilityMode = try c.decodeIfPresent(Bool.self, forKey:.compatibilityMode) ?? true
         previewsEnabled = try c.decodeIfPresent(Bool.self, forKey: .previewsEnabled) ?? true
         topOverviewEnabled = try c.decodeIfPresent(Bool.self, forKey: .topOverviewEnabled) ?? false
         topOverviewPosition = try c.decodeIfPresent(TopOverviewPosition.self, forKey: .topOverviewPosition) ?? .center

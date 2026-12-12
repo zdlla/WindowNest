@@ -12,7 +12,7 @@ struct WindowBrowserView: View {
     @ObservedObject var store: WindowStore
     @StateObject private var appTransition = WindowFilterTransition()
     private var visibleRecords: [WindowRecord] { store.matchingWindows(app: appTransition.displayedApp) }
-    private var simple: Bool { reduceMotion || preferences.settings.effects == .minimal }
+    private var simple: Bool { reduceMotion || preferences.settings.effectiveEffects == .minimal }
 
     var body: some View {
         // A navigation split registers its sidebar with the window titlebar. When
@@ -79,13 +79,14 @@ struct WindowBrowserView: View {
                     Text("\(count)").font(.system(size: 11)).foregroundStyle(WorkspaceStyle.secondary)
                 }.padding(.leading, 10).frame(maxWidth: .infinity, minHeight: 38)
                     .contentShape(Rectangle())
-            }.buttonStyle(.plain)
+            }.buttonStyle(NativePressStyle())
                 .accessibilityLabel("\(title)，\(count) 个窗口")
                 .accessibilityAddTraits(store.selectedApp == bundleID ? .isSelected : [])
             if let bundleID { closeAllButton(bundleID: bundleID, appName: title, count: count).padding(.trailing, 4) }
             else { Color.clear.frame(width: 32, height: 28).accessibilityHidden(true) }
         }
-        .background(store.selectedApp == bundleID ? Color.primary.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 8))
+        .workspaceSidebarRow(store.selectedApp == bundleID)
+        .workspaceTabMotion(store.selectedApp == bundleID)
     }
 
     private func closeAllButton(bundleID: String, appName: String, count: Int) -> some View {
@@ -97,19 +98,16 @@ struct WindowBrowserView: View {
                 else { Image(systemName: "xmark.square").font(.system(size: 14, weight: .medium)) }
             }.frame(width: 28, height: 28).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).foregroundStyle(WorkspaceStyle.secondary)
+        .buttonStyle(NativePressStyle(scaleLabel: true)).nativeHoverFeedback(in: Circle()).foregroundStyle(WorkspaceStyle.secondary)
         .disabled(count == 0 || busy || !targets.contains { $0.controls.close } || targets.contains { store.pendingControls.contains($0.id) })
         .help("关闭 \(appName) 的全部 \(count) 个窗口；未保存的文档由原应用确认")
         .accessibilityLabel("关闭 \(appName) 的全部窗口")
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(store.selectedApp == nil ? "全部窗口" : (store.selectedApp == "com.apple.finder" ? "访达文件夹" : store.apps.first { $0.id == store.selectedApp }?.name ?? "窗口收纳"))
-                .font(WorkspaceStyle.title)
-            Text("按文件夹、文档或窗口名称，找回正在做的事。")
-                .font(.system(size: 13)).foregroundStyle(WorkspaceStyle.secondary)
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, WorkspaceStyle.gutter).padding(.top, 28).padding(.bottom, 12)
+        WorkspaceHeading(title: store.selectedApp == nil ? "全部窗口" : (store.selectedApp == "com.apple.finder" ? "访达文件夹" : store.apps.first { $0.id == store.selectedApp }?.name ?? "窗口收纳"),
+                         subtitle: "按文件夹、文档或窗口名称，找回正在做的事。")
+            .padding(.horizontal, WorkspaceStyle.gutter).padding(.top, 28).padding(.bottom, 12)
     }
 
     private var onboarding: some View {
@@ -171,11 +169,7 @@ struct WindowBrowserView: View {
                     .font(.system(size: 11)).foregroundStyle(WorkspaceStyle.secondary).padding(.horizontal, WorkspaceStyle.gutter).padding(.bottom, 8)
             }
         }
-        .opacity(appTransition.contentVisible ? 1 : 0)
-        .offset(x: simple ? 0 : appTransition.offset)
-        .animation(simple ? .easeOut(duration: 0.08) : appTransition.contentVisible
-            ? .smooth(duration: 0.18) : .easeOut(duration: 0.085), value: appTransition.contentVisible)
-        .allowsHitTesting(appTransition.contentVisible && appTransition.displayedApp == store.selectedApp)
+        .windowFilterFeedback(appTransition, selection: store.selectedApp, simple: simple)
     }
 
     private var footer: some View {
@@ -237,7 +231,7 @@ private struct WindowCard: View {
                         }
                     }
                     VStack { HStack { Spacer(); if record.minimized || record.hidden {
-                        Text(record.minimized ? "已最小化" : "应用已隐藏").font(.system(size: 9, weight: .medium)).padding(.horizontal, 7).padding(.vertical, 4).background(.regularMaterial, in: Capsule())
+                        Text(record.minimized ? "已最小化" : "应用已隐藏").font(.system(size: 9, weight: .medium)).padding(.horizontal, 7).padding(.vertical, 4).workspaceMaterial(in: Capsule())
                     } }; Spacer() }.padding(12)
                 }.frame(height: 156)
                 VStack(alignment: .leading, spacing: 7) {
@@ -293,7 +287,7 @@ struct WindowTrafficLights: View {
             }
         }
         .padding(1)
-        .background(.regularMaterial, in: Capsule())
+        .workspaceMaterial(in: Capsule())
         .overlay(Capsule().strokeBorder(.primary.opacity(0.10), lineWidth: 0.5))
     }
 }
@@ -344,7 +338,7 @@ struct WindowTrafficLight: View {
         .disabled(!enabled || busy)
         .opacity(busy ? 0.55 : 1)
         .onHover { hovered = $0 }
-        .animation(.easeOut(duration: reduceMotion ? 0.08 : 0.16), value: hovered)
+        .animation(WorkspaceMotion.hover(reduceMotion), value: hovered)
         .help(enabled ? action.title(minimized: minimized) : "原应用暂不支持\(action.title(minimized: minimized))")
         .accessibilityLabel("\(action.title(minimized: minimized))：\(windowName)")
     }

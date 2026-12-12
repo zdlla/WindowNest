@@ -328,3 +328,34 @@ check(oldGlass.effects == .glass, "Existing glass settings retain their original
 check(FolderMotionPlan(reduced: true, effects: .clearGlass).simple, "Clear glass still respects reduced motion")
 print("Passed \(checks) total logic and motion checks")
 
+
+do {
+    let root = fixtures.appendingPathComponent("Discovery")
+    let deep = root.appendingPathComponent("one/two/three/four/Chat Client.app")
+    let contents = deep.appendingPathComponent("Contents")
+    let fm = FileManager.default
+    try fm.createDirectory(at: contents.appendingPathComponent("MacOS"), withIntermediateDirectories: true)
+    try fm.createDirectory(at: contents.appendingPathComponent("Resources/zh-Hans.lproj"), withIntermediateDirectories: true)
+    let info = ["CFBundleName":"Chat Client", "CFBundleIdentifier":"org.fixture.messenger",
+                "CFBundleExecutable":"Synthetic", "CFBundlePackageType":"APPL"]
+    try PropertyListEncoder().encode(info).write(to: contents.appendingPathComponent("Info.plist"))
+    try PropertyListEncoder().encode(["CFBundleDisplayName":"微信"]).write(to: contents.appendingPathComponent("Resources/zh-Hans.lproj/InfoPlist.strings"))
+    try Data().write(to: contents.appendingPathComponent("MacOS/Synthetic"))
+    try fm.setAttributes([.posixPermissions:0o755], ofItemAtPath: contents.appendingPathComponent("MacOS/Synthetic").path)
+    try PropertyListEncoder().encode(["zh_TW":["CFBundleDisplayName":"測試通訊"]]).write(to: contents.appendingPathComponent("Resources/InfoPlist.loctable"))
+    let found = InstalledApplication.discover(roots:[root], additional:[])
+    guard let item = found.first, found.count == 1 else { print("Failed deep discovery"); exit(1) }
+    var saved = AppLibrary()
+    func hits(_ q:String) -> [SavedApplication] {
+        ApplicationSearch(q).results(library:saved,catalog:found + found)
+    }
+    for q in ["測試通訊","微信","weixin","wx","CHATCLIENT","Ｃｈａｔ","org.fixture.messenger","chat 微信","three/four"] {
+        guard hits(q).count == 1 else { print("Search failed: \(q)"); exit(1) }
+    }
+    check(saved.applications.isEmpty && hits("nonexistent").isEmpty, "Global lookup does not import apps")
+    try saved.add(name:"My Custom",path:item.path,bundleID:item.bundleID,categoryID:saved.categories.first?.id)
+    check(hits("工作 wx").first == saved.applications.first && hits("custom").count == 1, "Preserve saved identity and category with localized keywords")
+    let external = InstalledApplication.discover(roots:[], additional:[deep,deep])
+    check(external.count == 1, "Additional locations deduplicate by resolved path")
+    print("Passed global app discovery, localized aliases, pinyin, multiple terms and saved identity tests")
+}

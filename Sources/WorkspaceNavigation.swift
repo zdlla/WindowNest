@@ -271,14 +271,15 @@ final class CapsuleSearchField: NSControl, NSTextFieldDelegate {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         effectiveAppearance.performAsCurrentDrawingAppearance {
             layer?.cornerRadius = bounds.height / 2
-            layer?.backgroundColor = WorkspaceColors.chrome.cgColor
-            layer?.borderColor = (editing ? (accent ?? .controlAccentColor).withAlphaComponent(0.55) : NSColor.labelColor.withAlphaComponent(0.12)).cgColor
-            layer?.borderWidth = editing ? 2 : 0.5
+            let strong = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+            layer?.backgroundColor = WorkspaceColors.surface.cgColor
+            layer?.borderColor = NSColor.labelColor.withAlphaComponent(strong ? 0.45 : 0.10).cgColor
+            layer?.borderWidth = strong ? 1 : 0.5
             focusIndicator.frame = bounds
             focusIndicator.path = CGPath(roundedRect: bounds.insetBy(dx: -2, dy: -2),
                 cornerWidth: bounds.height / 2 + 2, cornerHeight: bounds.height / 2 + 2, transform: nil)
             focusIndicator.strokeColor = (accent ?? .controlAccentColor).withAlphaComponent(0.55).cgColor
-            focusIndicator.lineWidth = 3
+            focusIndicator.lineWidth = strong ? 3 : 2.5
             focusIndicator.opacity = editing ? 1 : 0
         }
         CATransaction.commit()

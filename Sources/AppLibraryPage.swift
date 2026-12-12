@@ -19,7 +19,7 @@ struct AppLibraryPage: View {
     @FocusState private var searchFocused: Bool
 
     private var expanded: Bool { presentation.scope != nil }
-    private var motion: FolderMotionPlan { FolderMotionPlan(reduced: reducedMotion, effects: preferences.settings.effects) }
+    private var motion: FolderMotionPlan { FolderMotionPlan(reduced: reducedMotion, effects: preferences.settings.effectiveEffects) }
     private var folders: [AppFolder] {
         library.library.categories.map { category in
             let scope = LibraryScope.category(category.id)
@@ -27,18 +27,12 @@ struct AppLibraryPage: View {
                 applications: library.library.applications(in: scope))
         } + [AppFolder(id: .uncategorized, name: "未分类", symbol: "tray", applications: library.library.applications(in: .uncategorized))]
     }
-    private var searchResults: [SavedApplication] {
-        library.library.applications(in: .all).filter {
-            WindowNaming.matches(query: library.query, fields: [$0.name, library.categoryName($0.categoryID), $0.path])
-        }
-    }
-
     var body: some View {
         GeometryReader { geometry in
             ZStack {
                 background
                 canvas(width: geometry.size.width)
-                    .blur(radius: presentation.visible && !motion.simple ? (preferences.settings.effects == .clearGlass ? 3 : preferences.settings.effects.usesGlass ? 10 : 5) : 0)
+                    .blur(radius: presentation.visible && !motion.simple ? (preferences.settings.effectiveEffects == .clearGlass ? 3 : preferences.settings.effectiveEffects.usesGlass ? 10 : 5) : 0)
                     .animation(.easeInOut(duration: motion.simple ? 0.12 : 0.28), value: presentation.visible)
                     .allowsHitTesting(!expanded).accessibilityHidden(expanded)
                 if let scope = presentation.scope {
@@ -63,6 +57,9 @@ struct AppLibraryPage: View {
             else { presentation.show(scope) }
         }
         .onAppear { if library.scope != .all { presentation.show(library.scope) } }
+        .onChange(of: library.query) { _, value in
+            if !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { library.loadCatalog() }
+        }
         .onDisappear { presentation.reset() }
         .sheet(isPresented: $library.showAddApplications) { AddApplicationsSheet(library: library) }
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("WindowNest.FocusSearch"))) { _ in
@@ -83,7 +80,7 @@ struct AppLibraryPage: View {
     private var background: some View {
         ZStack {
             WorkspaceStyle.canvas
-            if preferences.settings.effects.usesGlass && colorScheme == .dark {
+            if preferences.settings.effectiveEffects.usesGlass && colorScheme == .dark {
                 LinearGradient(colors: [accent.opacity(0.065), .clear], startPoint: .topLeading, endPoint: .bottomTrailing)
             }
         }.ignoresSafeArea()
@@ -91,22 +88,24 @@ struct AppLibraryPage: View {
 
     private func canvas(width: CGFloat) -> some View {
         let layout = FolderGridLayout(width: width)
+        let searchResults = library.searchResults
+        let savedIDs = Set(library.library.applications.map(\.id))
         return ScrollView {
             VStack(alignment: .leading, spacing: WorkspaceStyle.sectionGap) {
                 HStack(alignment: .center, spacing: 24) {
-                    WorkspaceHeading(title: "应用资源库", subtitle: "\(library.library.applications.count) 个应用 · \(library.library.categories.count) 个分类")
+                    WorkspaceHeading(title: "应用资源库", subtitle: "已收纳 \(library.library.applications.count) 个应用 · \(library.library.categories.count) 个分类")
                     HStack(spacing: 9) {
                         Image(systemName: "magnifyingglass").foregroundStyle(WorkspaceStyle.secondary)
-                        TextField("搜索应用或分类", text: $library.query).textFieldStyle(.plain)
+                        TextField("搜索本机应用或分类", text: $library.query).textFieldStyle(.plain)
                             .focused($searchFocused).accessibilityLabel("搜索应用资源库")
                         if !library.query.isEmpty {
-                            Button { library.query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(WorkspaceStyle.secondary) }
+                            Button { library.query = ""; searchFocused = true } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(WorkspaceStyle.secondary) }
                                 .buttonStyle(.plain).accessibilityLabel("清除应用搜索")
                         } else { Text("⌘F").font(.system(size: 11)).foregroundStyle(WorkspaceStyle.secondary) }
                     }.font(.system(size: 13)).padding(.horizontal, 14).frame(width: 292, height: 40)
                         .workspaceSearchSurface(focused: searchFocused)
                 }
-                if library.query.isEmpty {
+                if library.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     pinnedSection
                     VStack(alignment: .leading, spacing: 16) {
                         Text("应用分类").font(WorkspaceStyle.section)
@@ -117,17 +116,22 @@ struct AppLibraryPage: View {
                             }
                         }
                     }
+                } else if searchResults.isEmpty && library.catalogLoading {
+                    ProgressView("正在查找本机应用…").frame(maxWidth: .infinity).padding(.vertical, 60)
                 } else if searchResults.isEmpty {
                     VStack(spacing: 13) {
                         Image(systemName: "magnifyingglass").font(.system(size: 32, weight: .light)).foregroundStyle(WorkspaceStyle.secondary)
-                        Text("没有找到匹配的应用").font(.system(size: 18, weight: .medium))
-                        Text("试试应用名，或清除搜索。").font(.system(size: 13)).foregroundStyle(WorkspaceStyle.secondary)
+                        Text("没有找到匹配的应用").font(WorkspaceStyle.section)
+                        Text("试试中英文名或拼音，也可以手动添加。").font(.system(size: 13)).foregroundStyle(WorkspaceStyle.secondary)
+                        Button("选择应用…") { library.chooseFiles(category: nil) }.libraryButton()
                     }.frame(maxWidth: .infinity).padding(.vertical, 60)
                 } else {
                     VStack(alignment: .leading, spacing: 16) {
                         Text("搜索结果 · \(searchResults.count)").font(WorkspaceStyle.section)
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 124, maximum: 155), spacing: 24)], spacing: 20) {
-                            ForEach(searchResults) { app in ApplicationTile(library: library, app: app) }
+                            ForEach(searchResults, id: \.path) { app in
+                                ApplicationTile(library: library, app: app, discovered: !savedIDs.contains(app.id))
+                            }
                         }
                     }
                 }

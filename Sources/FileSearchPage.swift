@@ -11,6 +11,7 @@ struct FileSearchPage: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var files: FileSearchStore
     @ObservedObject var workspace: WindowStore
+    @Namespace private var filterHighlight
     @FocusState private var searchFocused: Bool
     @FocusState private var resultsFocused: Bool
     @FilePageState private var help = false
@@ -45,7 +46,7 @@ struct FileSearchPage: View {
     }
     private var header: some View {
         HStack(alignment: .center, spacing: 12) {
-            WorkspaceHeading(title: "文件搜索", subtitle: "按名称、路径或条件，查找本机文件。")
+            WorkspaceHeading(title: "全局查找", subtitle: "按名称、路径或条件，查找本机文件。")
             Spacer()
             Menu {
                 Button("整个 Mac") { files.changeRoot("/") }
@@ -60,18 +61,19 @@ struct FileSearchPage: View {
             } label: {
                 Label(files.rootName, systemImage: "internaldrive").font(.system(size: 12, weight: .medium))
             }.menuStyle(.borderlessButton).fixedSize().padding(.horizontal, 14).frame(height: 36)
-                .background(.regularMaterial, in: Capsule())
+                .workspaceMaterial(in: Capsule())
                 .overlay(Capsule().strokeBorder(.primary.opacity(0.07), lineWidth: 0.5))
                 .help("索引范围：\(files.settings.root)").accessibilityLabel("文件搜索范围：\(files.rootName)")
             LibraryIconButton(symbol: "questionmark", title: "搜索语法帮助") { help.toggle() }
                 .popover(isPresented: $help) { searchHelp }
+            LibraryIconButton(symbol: "xmark", title: "关闭全局查找") { dismiss() }
         }.padding(.horizontal, WorkspaceStyle.gutter).padding(.top, 28).padding(.bottom, 24)
     }
     private var searchBar: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "magnifyingglass").font(.system(size: 18, weight: .medium)).foregroundStyle(WorkspaceStyle.secondary)
+        HStack(spacing: 9) {
+            Image(systemName: "magnifyingglass").font(.system(size: 14, weight: .medium)).foregroundStyle(WorkspaceStyle.secondary)
             TextField("搜索文件名、路径，或输入 ext:pdf 等条件", text: $files.query)
-                .textFieldStyle(.plain).font(.system(size: 15)).focused($searchFocused)
+                .textFieldStyle(.plain).font(.system(size: 13)).focused($searchFocused)
                 .accessibilityLabel("搜索全部文件")
                 .onSubmit { files.open() }
                 .onKeyPress(.downArrow) {
@@ -84,7 +86,7 @@ struct FileSearchPage: View {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(WorkspaceStyle.secondary)
                 }.buttonStyle(.plain).accessibilityLabel("清除文件搜索")
             } else { Text("⌘F").font(.system(size: 12, weight: .medium)).foregroundStyle(WorkspaceStyle.secondary) }
-        }.padding(.horizontal, 16).frame(height: 48)
+        }.padding(.horizontal, 14).frame(height: 40)
             .workspaceSearchSurface(focused: searchFocused)
             .padding(.horizontal, WorkspaceStyle.gutter)
     }
@@ -95,15 +97,15 @@ struct FileSearchPage: View {
                     Label(kind.rawValue, systemImage: kind.symbol)
                         .font(.system(size: 12, weight: .medium)).padding(.horizontal, 12).frame(height: 32)
                         .foregroundStyle(files.kind == kind ? accent : WorkspaceStyle.secondary)
-                        .background(files.kind == kind ? accent.opacity(0.12) : Color.primary.opacity(0.035), in: Capsule())
-                }.buttonStyle(.plain).accessibilityLabel("筛选\(kind.rawValue)")
-                    .accessibilityAddTraits(files.kind == kind ? .isSelected : [])
+                        .contentShape(Capsule())
+                }.buttonStyle(NativePressStyle()).workspaceTab(files.kind == kind, in: filterHighlight)
+                    .accessibilityLabel("筛选\(kind.rawValue)")
             }
             Spacer(minLength: 2)
             if files.ready && files.hasSearch && !files.searching {
                 Text("\(files.total.formatted()) 个结果").font(.system(size: 11)).foregroundStyle(WorkspaceStyle.secondary)
             }
-        }.padding(.horizontal, WorkspaceStyle.gutter).padding(.top, 15).padding(.bottom, 17)
+        }.workspaceTabMotion(files.kind).padding(.horizontal, WorkspaceStyle.gutter).padding(.top, 15).padding(.bottom, 17)
     }
     @ViewBuilder private var content: some View {
         if !files.ready && files.failure == nil {
@@ -127,7 +129,7 @@ struct FileSearchPage: View {
                 if files.searching { ProgressView() }
                 else {
                     Image(systemName: "doc.text.magnifyingglass").font(.system(size: 40, weight: .light)).foregroundStyle(WorkspaceStyle.secondary)
-                    Text("没有找到匹配的文件").font(.system(size: 17, weight: .semibold))
+                    Text("没有找到匹配的文件").font(WorkspaceStyle.section)
                     Text("试试更短的名称，或调整类型、隐藏项目与搜索范围。")
                         .font(.system(size: 12)).foregroundStyle(WorkspaceStyle.secondary)
                 }
@@ -137,7 +139,7 @@ struct FileSearchPage: View {
     private var landing: some View {
         VStack(spacing: 17) {
             Image(systemName: "doc.text.magnifyingglass").font(.system(size: 36, weight: .light)).foregroundStyle(WorkspaceStyle.secondary)
-            Text("所有文件，一个入口").font(.system(size: 20, weight: .semibold))
+            Text("所有文件，一个入口").font(WorkspaceStyle.section)
             Text("按名称和路径搜索，也可以组合筛选条件。")
                 .font(.system(size: 12)).foregroundStyle(WorkspaceStyle.secondary)
             HStack(spacing: 10) {
@@ -197,7 +199,7 @@ struct FileSearchPage: View {
                     Spacer()
                     Button("快速预览") { files.preview() }.buttonStyle(.borderless).font(.system(size: 11))
                     Button("在访达中显示") { files.reveal() }.buttonStyle(.borderless).font(.system(size: 11))
-                }.padding(.horizontal, 16).padding(.vertical, 10).background(.bar)
+                }.padding(.horizontal, 16).padding(.vertical, 10).background(WorkspaceStyle.chrome)
             }
         }.padding(.horizontal, WorkspaceStyle.gutter).padding(.top, 8)
     }
@@ -224,7 +226,7 @@ struct FileSearchPage: View {
     }
     private var searchHelp: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("搜索语法").font(.system(size: 17, weight: .semibold))
+            Text("搜索语法").font(WorkspaceStyle.section)
             Text("默认按名称与路径搜索，空格表示同时满足。").font(.system(size: 12)).foregroundStyle(WorkspaceStyle.secondary)
             ForEach([("项目 报告", "名称同时包含两个词"), ("ext:pdf;docx", "只找 PDF 和 Word 文档"), ("folder: 资料", "查找资料文件夹"), ("size:>100MB", "查找较大的文件"), ("content:\"关键字\" ext:txt", "按需读取文本文件内容")], id: \.0) { example in
                 HStack { Text(example.0).font(.system(size: 11, design: .monospaced)).textSelection(.enabled).frame(width: 215, alignment: .leading); Text(example.1).font(.system(size: 11)).foregroundStyle(WorkspaceStyle.secondary) }

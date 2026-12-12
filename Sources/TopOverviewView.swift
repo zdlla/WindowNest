@@ -19,7 +19,7 @@ struct TopOverviewView: View {
     let onPerform: (WindowControlAction, WindowRecord) -> Void
     let onFocus: (WindowRecord) -> Void
     let onAuthorize: (Bool) -> Void
-    private var simple: Bool { reduceMotion || preferences.settings.effects == .minimal }
+    private var simple: Bool { reduceMotion || preferences.settings.effectiveEffects == .minimal }
     private var records: [WindowRecord] {
         store.windows.filter { filterTransition.displayedApp == nil || $0.bundleID == filterTransition.displayedApp }
     }
@@ -59,11 +59,7 @@ struct TopOverviewView: View {
                 .id(filterTransition.displayedApp ?? "__all_windows")
             }
             }
-            .opacity(filterTransition.contentVisible ? 1 : 0)
-            .offset(x: simple ? 0 : filterTransition.offset)
-            .animation(simple ? .easeOut(duration: 0.08) : filterTransition.contentVisible
-                ? .smooth(duration: 0.18) : .easeOut(duration: 0.085), value: filterTransition.contentVisible)
-            .allowsHitTesting(filterTransition.contentVisible && filterTransition.displayedApp == presentation.selectedApp)
+            .windowFilterFeedback(filterTransition, selection: presentation.selectedApp, simple: simple)
         }
         }
         }
@@ -83,7 +79,7 @@ struct TopOverviewView: View {
                     }.buttonStyle(.plain).accessibilityLabel("关闭提示")
                 }
                 .padding(.leading, 12).padding(.trailing, 4).padding(.vertical, 4)
-                .background(.regularMaterial, in: Capsule())
+                .workspaceMaterial(in: Capsule())
                 .padding(12).accessibilityElement(children: .contain)
             }
         }
@@ -128,9 +124,7 @@ struct TopOverviewView: View {
                             }.padding(.horizontal, 2)
                         }.scrollIndicators(.never)
                     }.frame(height: compactRowHeight)
-                    .opacity(filterTransition.contentVisible ? 1 : 0)
-                    .offset(x: simple ? 0 : filterTransition.offset)
-                    .allowsHitTesting(filterTransition.contentVisible && filterTransition.displayedApp == presentation.selectedApp)
+                    .windowFilterFeedback(filterTransition, selection: presentation.selectedApp, simple: simple)
                 }
                 if presentation.layout.panel.height < 72 {
                     HStack(spacing: 6) {
@@ -151,7 +145,7 @@ struct TopOverviewView: View {
                 ForEach(store.apps, id: \.id) { app in
                     filter(app.name, id: app.id, icon: app.icon, count: app.count)
                 }
-            }.animation(simple ? .easeOut(duration: 0.1) : .smooth(duration: 0.24), value: presentation.selectedApp)
+            }.workspaceTabMotion(presentation.selectedApp)
         }.scrollIndicators(.never).frame(height: 28)
     }
 
@@ -185,16 +179,9 @@ struct TopOverviewView: View {
             }
             .font(.system(size: 11, weight: .medium))
             .padding(.horizontal, 10).frame(height: 28)
-            .background {
-                if selected {
-                    if simple { Capsule().fill(accent.opacity(0.13)) }
-                    else { Capsule().fill(accent.opacity(0.13)).matchedGeometryEffect(id: "selected-application", in: tabHighlight) }
-                }
-            }
-            .overlay(Capsule().strokeBorder(selected ? accent.opacity(0.25) : .clear, lineWidth: 0.5))
             .contentShape(Capsule())
-        }.buttonStyle(NativePressStyle()).nativeHoverFeedback(in: Capsule(), selected: selected).accessibilityLabel("筛选\(title)，\(count) 个窗口")
-            .accessibilityAddTraits(selected ? .isSelected : [])
+        }.buttonStyle(NativePressStyle()).workspaceTab(selected, in: tabHighlight)
+            .accessibilityLabel("筛选\(title)，\(count) 个窗口")
     }
 
     /// Separate from the application filters and window cards. Folder count
@@ -209,7 +196,7 @@ struct TopOverviewView: View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 12, weight: .medium))
                 .frame(width: 28, height: 28).contentShape(Circle())
-        }.buttonStyle(NativePressStyle(scaleLabel: true)).nativeHoverFeedback(in: Circle()).help(title).accessibilityLabel(title)
+        }.workspaceCompactAction(title)
     }
 
     private func placeholder<Actions: View>(_ title: String, symbol: String, @ViewBuilder actions: () -> Actions) -> some View {
@@ -257,7 +244,7 @@ private struct TopOverviewCard: View {
                     Button { onPerform(.fullscreen) } label: {
                         Image(systemName: record.fullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                             .font(.system(size: 10, weight: .semibold)).frame(width: 28, height: 28)
-                            .background(.regularMaterial, in: Circle()).contentShape(Circle())
+                            .workspaceMaterial(in: Circle()).contentShape(Circle())
                     }.buttonStyle(.plain).disabled(!record.controls.fullscreen || store.pendingControls.contains(record.id))
                         .help(record.fullScreen ? "退出全屏" : "全屏显示")
                         .accessibilityLabel("\(record.fullScreen ? "退出全屏" : "全屏显示")：\(record.label)")

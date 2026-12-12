@@ -21,3 +21,11 @@ desktop-boxes.json
 quick-folders.json
 appearance.json
 window-state.json
+
+*.sqlite
+*.sqlite3
+*.db
+*.b64
+*.local.json
+__pycache__/
+*.pyc

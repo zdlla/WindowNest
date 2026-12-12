@@ -22,7 +22,7 @@ final class WindowFilterTransition: ObservableObject {
         offset = simple ? 0 : -direction * 6
         contentVisible = false
         task = Task { @MainActor [weak self] in
-            do { try await Task.sleep(for: .milliseconds(simple ? 45 : 85)) } catch { return }
+            do { try await Task.sleep(for: .milliseconds(WorkspaceMotion.exitMilliseconds(simple))) } catch { return }
             guard !Task.isCancelled, let self, self.generation == token else { return }
             // Replace one tree while invisible; never interpolate unrelated
             // window positions or retain a second set of screenshot views.
@@ -33,11 +33,36 @@ final class WindowFilterTransition: ObservableObject {
             }
             await Task.yield()
             guard !Task.isCancelled, self.generation == token else { return }
-            withAnimation(simple ? .easeOut(duration: 0.08) : .smooth(duration: 0.22)) {
+            withAnimation(WorkspaceMotion.filter(visible: true, simple: simple)) {
                 self.contentVisible = true
                 self.offset = 0
             }
             self.task = nil
         }
+    }
+}
+
+/// The exit duration and the data handoff share one clock in both layouts.
+enum WorkspaceMotion {
+    static func exitMilliseconds(_ simple: Bool) -> Int { simple ? 60 : 85 }
+    static func filter(visible: Bool, simple: Bool) -> Animation {
+        if !visible { return .easeOut(duration: Double(exitMilliseconds(simple)) / 1000) }
+        return simple ? .easeOut(duration: 0.10) : .smooth(duration: 0.20)
+    }
+    static func selection(_ simple: Bool) -> Animation {
+        simple ? .easeOut(duration: 0.10) : .smooth(duration: 0.22)
+    }
+    static func hover(_ simple: Bool) -> Animation { .easeOut(duration: simple ? 0.09 : 0.15) }
+    static func press(_ simple: Bool) -> Animation {
+        simple ? .easeOut(duration: 0.08) : .smooth(duration: 0.16)
+    }
+}
+
+extension View {
+    @MainActor func windowFilterFeedback(_ state: WindowFilterTransition, selection: String?, simple: Bool) -> some View {
+        opacity(state.contentVisible ? 1 : 0)
+            .offset(x: simple ? 0 : state.offset)
+            .animation(WorkspaceMotion.filter(visible: state.contentVisible, simple: simple), value: state.contentVisible)
+            .allowsHitTesting(state.contentVisible && state.displayedApp == selection)
     }
 }

@@ -335,7 +335,7 @@ final class TopOverviewController {
     }
 
     private var simpleMotion: Bool {
-        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || preferences.settings.effects == .minimal
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || preferences.settings.effectiveEffects == .minimal
     }
     private func fade(to alpha: CGFloat, duration: TimeInterval) {
         NSAnimationContext.runAnimationGroup { context in

@@ -12,14 +12,14 @@ private struct LibraryCapsuleStyle: ButtonStyle {
             .frame(minHeight: 32))
             .clipShape(Capsule()).contentShape(Capsule())
             .opacity(enabled ? (configuration.isPressed ? 0.82 : 1) : 0.45)
-            .scaleEffect(configuration.isPressed && !reduceMotion && preferences.settings.effects != .minimal ? 0.97 : 1)
-            .animation(reduceMotion ? .easeOut(duration: 0.08) : .spring(response: 0.24, dampingFraction: 0.9), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed && !reduceMotion && preferences.settings.effectiveEffects != .minimal ? 0.97 : 1)
+            .animation(WorkspaceMotion.press(reduceMotion || preferences.settings.effectiveEffects == .minimal), value: configuration.isPressed)
     }
     @ViewBuilder private func surface<Label: View>(_ label: Label) -> some View {
         if prominent {
             label.foregroundStyle(.white).background(accent, in: Capsule())
-        } else if preferences.settings.effects.usesGlass {
-            label.workspaceGlassSurface(in: Capsule(), clear: preferences.settings.effects == .clearGlass, interactive: true)
+        } else if preferences.settings.effectiveEffects.usesGlass {
+            label.workspaceGlassSurface(in: Capsule(), clear: preferences.settings.effectiveEffects == .clearGlass, interactive: true)
         } else {
             label.background(WorkspaceStyle.chrome, in: Capsule())
                 .overlay(Capsule().strokeBorder(.primary.opacity(0.12), lineWidth: 0.5))
@@ -39,15 +39,15 @@ private struct LibraryIconSurface: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     @ViewBuilder func body(content: Content) -> some View {
-        if preferences.settings.effects == .clearGlass {
+        if preferences.settings.effectiveEffects == .clearGlass {
             content.frame(width: 36, height: 36).clearGlassSurface(in: Circle(), interactive: true)
                 .contentShape(Circle())
-        } else if preferences.settings.effects == .glass {
+        } else if preferences.settings.effectiveEffects == .glass {
             content.frame(width: 36, height: 36).workspaceGlassSurface(in: Circle(), interactive: true)
         } else {
             content.frame(width: 36, height: 36)
                 .background {
-                    if preferences.settings.effects == .minimal || reduceTransparency { Circle().fill(WorkspaceStyle.surface) }
+                    if preferences.settings.effectiveEffects == .minimal || reduceTransparency { Circle().fill(WorkspaceStyle.surface) }
                     else { Circle().fill(.regularMaterial) }
                 }
                 .overlay(Circle().strokeBorder(.primary.opacity(contrast == .increased ? 0.45 : 0.10), lineWidth: contrast == .increased ? 1 : 0.5))
@@ -64,8 +64,8 @@ private struct LibraryIconPressStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.opacity(configuration.isPressed ? 0.85 : 1)
-            .scaleEffect(configuration.isPressed && !reduceMotion && preferences.settings.effects != .minimal ? 0.95 : 1)
-            .animation(reduceMotion ? .easeOut(duration: 0.08) : .spring(response: 0.22, dampingFraction: 0.82), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed && !reduceMotion && preferences.settings.effectiveEffects != .minimal ? 0.97 : 1)
+            .animation(WorkspaceMotion.press(reduceMotion || preferences.settings.effectiveEffects == .minimal), value: configuration.isPressed)
     }
 }
 

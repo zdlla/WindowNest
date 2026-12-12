@@ -10,7 +10,7 @@
 | Cardinal | 保留原始 MIT 和上游提交；已有本地修订清单保留，修正 UPSTREAM 中“未修改”的过期描述。9 个实际引用的本地引擎组件以原始根许可及修改说明覆盖。 |
 | LRUCache | 保留源码头、Nick Lockwood MIT 全文、1.3.0 版本和提交来源。 |
 | Amethyst | 保留 Ian Ynda-Hummel MIT 全文和改编范围；补入总声明，避免只有独立文件而摘要漏项。 |
-| 文件图标 | 旧图标库有混合来源且缺少所选素材逐项授权说明；按所有者确认，当前源码与 App 移除旧图标，改用 9 个 Lucide SVG，保留完整 ISC 和 Feather MIT 声明及 SHA-256 来源快照。39 个衍生 PNG 的配色和扩展名标签由本项目离线生成。 |
+| 文件图标 | 旧图标库有混合来源且缺少所选素材逐项授权说明；按所有者确认，当前源码与 App 移除旧图标，改用 9 个 Lucide SVG，保留完整 ISC 和 Feather MIT 声明及 SHA-256 来源快照。历史衍生 PNG 已在 0.20.8 替换为项目原创的 41 个彩色填充图标（主项目 MIT），见 FILE_ICON_DESIGN.md；旧 SVG 来源及许可记录继续保留。 |
 | Rust 注册表依赖 | 与实际 CardinalBridge/Cargo.lock 逐项核对 104 包；保留许可证及附文，补齐 linux-raw-sys、rustix、unicode-normalization 的 3 份 COPYRIGHT。保留多重许可选择和 Unicode 附加许可，没有把所有依赖统一改成 MIT。 |
 | typed-num | crate 声明 WTFPL 却没有独立 LICENSE；保留来源说明，并附标准 WTFPL 文本，明确标准文本作者不等于 crate 作者。 |
 | Rust 标准库 | 锁定 Cargo 包以外另行保留实际工具链 nightly-2025-12-11 的官方 COPYRIGHT-library.html、纯文本展示和相关许可文本，覆盖标准库的版权及额外例外。文档包含多平台条目，并非所有条目都链接到 macOS。 |

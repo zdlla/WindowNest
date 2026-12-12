@@ -26,19 +26,26 @@ enum UpdatePolicy {
     static let publicKey="AniixdafuqigBUxbdziMW3wcAcip6+O89IbMrlgYMt0="
     static let latestURL=URL(string:"https://api.github.com/repos/zdlla/WindowNest/releases/latest")!
     static let releasesURL=URL(string:"https://github.com/zdlla/WindowNest/releases/latest")!
+    static func minimumOS(_ value:String) -> OperatingSystemVersion? {
+        let fields=value.split(separator:".",omittingEmptySubsequences:false)
+        let numbers=fields.compactMap { Int($0) }
+        guard (2...3).contains(fields.count),fields.count==numbers.count,
+              fields.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isNumber) }),numbers[0]>0 else {return nil}
+        return OperatingSystemVersion(majorVersion:numbers[0],minorVersion:numbers[1],patchVersion:numbers.count==3 ? numbers[2] : 0)
+    }
     static func verified(_ data:Data,signature:Data,publicKey:String=publicKey)throws->UpdateManifest {
         guard data.count<128*1024,let raw=Data(base64Encoded:publicKey),let key=try? Curve25519.Signing.PublicKey(rawRepresentation:raw),
               let signatureText=String(data:signature,encoding:.utf8),let bytes=Data(base64Encoded:signatureText.trimmingCharacters(in:.whitespacesAndNewlines)),
               key.isValidSignature(bytes,for:data) else { throw UpdateError.invalidSignature }
         let manifest=try JSONDecoder().decode(UpdateManifest.self,from:data)
-        guard ReleaseVersion(manifest.version) != nil,manifest.build>0,manifest.repository==repository,
+        guard !manifest.version.hasPrefix("v"),ReleaseVersion(manifest.version) != nil,minimumOS(manifest.minimumSystemVersion) != nil,manifest.build>0,manifest.repository==repository,
               manifest.artifact=="WindowNest-\(manifest.version)-universal.zip",manifest.sha256.count==64,
               manifest.sha256.allSatisfy({"0123456789abcdef".contains($0)}),manifest.bytes>0,manifest.bytes<=80*1024*1024 else { throw UpdateError.invalidManifest }
         return manifest
     }
     static func downloadURL(_ string:String,tag:String,name:String)throws->URL {
         guard let url=URL(string:string),url.scheme=="https",url.host=="github.com",url.user==nil,url.password==nil,
-              url.path=="/\(repository)/releases/download/\(tag)/\(name)",url.query==nil else { throw UpdateError.invalidManifest }
+              url.path=="/\(repository)/releases/download/\(tag)/\(name)",url.query==nil,url.fragment==nil,url.port==nil else { throw UpdateError.invalidManifest }
         return url
     }
     static func verifyArchive(_ file:URL,manifest:UpdateManifest)throws {
@@ -81,9 +88,14 @@ enum UpdateFeed {
     static func data(_ url:URL,session:URLSession,maximum:Int)async throws->Data {
         var request=URLRequest(url:url);request.setValue("application/vnd.github+json",forHTTPHeaderField:"Accept")
         request.setValue("WindowNest-update-check",forHTTPHeaderField:"User-Agent")
-        let (data,response)=try await session.data(for:request)
-        guard let response=response as? HTTPURLResponse,response.statusCode==200,data.count<=maximum else {
+        let (stream,response)=try await session.bytes(for:request)
+        guard let response=response as? HTTPURLResponse,response.statusCode==200,response.expectedContentLength<=Int64(maximum) else {
             if (response as? HTTPURLResponse)?.statusCode==404 { throw UpdateError.noRelease };throw UpdateError.invalidManifest
+        }
+        var data=Data()
+        for try await byte in stream {
+            guard data.count < maximum else { throw UpdateError.invalidManifest }
+            data.append(byte)
         }
         return data
     }

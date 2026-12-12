@@ -14,6 +14,14 @@ enum WindowPreviewBudget {
     static let maxHeight = 300.0
     static let interval: TimeInterval = 8
 
+    static func captureSize(width:Double,height:Double)->(width:Int,height:Int)? {
+        guard width.isFinite,height.isFinite,width>0,height>0 else {return nil}
+        let scale=min(maxWidth/width,maxHeight/height,1)
+        let w=width*scale,h=height*scale
+        guard w.isFinite,h.isFinite,w>0,h>0,w<=maxWidth,h<=maxHeight else {return nil}
+        return (max(1,Int(w)),max(1,Int(h)))
+    }
+
     static func requested(_ orderedIDs: [UUID], main: Set<UUID>, overview: Set<UUID>,
                           mainVisible: Bool, overviewVisible: Bool, overviewAllowsPreviews: Bool = true) -> Set<UUID> {
         let top = overviewVisible && overviewAllowsPreviews ? overview : []

@@ -28,6 +28,8 @@ final class WindowStore: ObservableObject {
         get { previewUpdates.revision }
         set { previewUpdates.revision = newValue }
     }
+    @Published private(set) var compatibilityMode=true
+    var allowsWindowCapture:Bool {previewsEnabled && !compatibilityMode}
     @Published private(set) var previewsEnabled = true
     @Published private(set) var previewPermissionGranted = CGPreflightScreenCaptureAccess()
     @Published var previewStatus = "缩略图已开启"
@@ -61,7 +63,8 @@ final class WindowStore: ObservableObject {
     private var appGroups: [(id: String, name: String, icon: NSImage, count: Int)] = []
     private var applicationObservers: [NSObjectProtocol] = []
 
-    init(pageState: WorkspaceStateRepository = .standard, previewsEnabled: Bool = true) {
+    init(pageState: WorkspaceStateRepository = .standard, previewsEnabled: Bool = true, scanOnInit:Bool=true,compatibilityMode:Bool=true) {
+        self.compatibilityMode=compatibilityMode
         self.previewsEnabled = previewsEnabled
         self.pageState = pageState
         do { mode = try pageState.load() }
@@ -74,16 +77,19 @@ final class WindowStore: ObservableObject {
         for name in [NSWorkspace.didHideApplicationNotification, NSWorkspace.didUnhideApplicationNotification,
                      NSWorkspace.didTerminateApplicationNotification, NSWorkspace.didLaunchApplicationNotification,
                      NSWorkspace.activeSpaceDidChangeNotification] {
-            applicationObservers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            applicationObservers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
+                let terminatedPID=notification.name==NSWorkspace.didTerminateApplicationNotification ? (notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier : nil
                 Task { @MainActor in
-                    guard let self, self.previewSurfaceVisible else { return }
+                    guard let self else {return}
+                    if let terminatedPID {self.service.applicationTerminated(pid:terminatedPID)}
+                    guard self.previewSurfaceVisible else { return }
                     self.refresh(showProgress: false)
                 }
             })
         }
         // Seed the metadata catalog once; subsequent hidden-time additions are
         // remembered by AX notifications, without a screenshot or polling loop.
-        if trusted { refresh(showProgress: false) }
+        if trusted && scanOnInit { refresh(showProgress: false) }
     }
 
     deinit { applicationObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) } }
@@ -182,7 +188,7 @@ final class WindowStore: ObservableObject {
                 if self.refreshing { self.refreshing = false }
                 self.refreshAgain = false; self.refresh(showProgress: false); return
             }
-            let previous = Dictionary(uniqueKeysWithValues: self.windows.map { ($0.id, $0) })
+            let previous = Dictionary(self.windows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             for row in rows {
                 if let old = previous[row.id], old.title != row.title || old.document != row.document || old.minimized != row.minimized {
                     self.attemptedCapture[row.id] = nil
@@ -311,6 +317,12 @@ final class WindowStore: ObservableObject {
         if let onPreviewPreferenceChange { onPreviewPreferenceChange(!previewsEnabled) }
         else { setPreviewsEnabled(!previewsEnabled) }
     }
+    func setCompatibilityMode(_ enabled:Bool) {
+        guard compatibilityMode != enabled else {return}
+        compatibilityMode=enabled
+        generation += 1;captureTask?.cancel();clearPreviews();updatePreviewAvailability()
+        if !enabled {scheduleCapture()}
+    }
     func setPreviewsEnabled(_ enabled: Bool) {
         guard previewsEnabled != enabled else { updatePreviewAvailability(); return }
         previewsEnabled = enabled
@@ -324,11 +336,12 @@ final class WindowStore: ObservableObject {
     private func updatePreviewAvailability() {
         let granted = CGPreflightScreenCaptureAccess()
         if previewPermissionGranted != granted { previewPermissionGranted = granted }
-        let status = !previewsEnabled ? "缩略图已关闭" : granted
+        let status = compatibilityMode ? "兼容优先模式：使用应用图标，不生成窗口截图" : !previewsEnabled ? "缩略图已关闭" : granted
             ? "缩略图仅保存在内存中" : "缩略图已开启，等待屏幕录制授权"
         if previewStatus != status { previewStatus = status }
     }
     func requestPreviewPermission() {
+        guard !compatibilityMode else {updatePreviewAvailability();return}
         _ = CGRequestScreenCaptureAccess()
         updatePreviewAvailability()
         if previewPermissionGranted { if previewsEnabled { capturePreviews() } }
@@ -340,7 +353,7 @@ final class WindowStore: ObservableObject {
 
     private func capturePreviews() {
         // A slow capture must not be restarted by the next refresh tick.
-        guard captureTask == nil, previewSurfaceVisible, previewsEnabled else { return }
+        guard captureTask == nil, previewSurfaceVisible, allowsWindowCapture else { return }
         if !windowModeVisible && overviewVisible && ProcessInfo.processInfo.systemUptime < overviewPreviewNotBefore {
             scheduleCapture(); return
         }
@@ -358,7 +371,7 @@ final class WindowStore: ObservableObject {
             guard let self else { return }
             defer {
                 self.captureTask = nil
-                if self.previewSurfaceVisible && self.previewsEnabled && self.previewDemand.contains(where: { self.attemptedCapture[$0] == nil }) {
+                if self.previewSurfaceVisible && self.allowsWindowCapture && self.previewDemand.contains(where: { self.attemptedCapture[$0] == nil }) {
                     self.scheduleCapture()
                 }
             }
@@ -366,14 +379,13 @@ final class WindowStore: ObservableObject {
             do {
                 let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
                 for record in records {
-                    guard !Task.isCancelled, self.generation == token, self.previewSurfaceVisible, self.previewsEnabled else { return }
+                    guard !Task.isCancelled, self.generation == token, self.previewSurfaceVisible, self.allowsWindowCapture else { return }
                     guard self.previewDemand.contains(record.id) else { continue }
                     self.attemptedCapture[record.id] = ProcessInfo.processInfo.systemUptime
                     guard let id = record.cgID, let window = content.windows.first(where: { $0.windowID == id }) else { continue }
+                    guard let size=WindowPreviewBudget.captureSize(width:Double(window.frame.width),height:Double(window.frame.height)) else {continue}
                     let config = SCStreamConfiguration()
-                    let scale = min(WindowPreviewBudget.maxWidth / max(1, window.frame.width), WindowPreviewBudget.maxHeight / max(1, window.frame.height))
-                    config.width = max(1, Int(window.frame.width * scale))
-                    config.height = max(1, Int(window.frame.height * scale))
+                    config.width=size.width;config.height=size.height
                     config.showsCursor = false
                     config.ignoreShadowsSingleWindow = true
                     let filter = SCContentFilter(desktopIndependentWindow: window)
@@ -410,7 +422,7 @@ final class WindowStore: ObservableObject {
         case .overview:
             if visible && overviewAllowsPreviews { overviewPreviewDemand.insert(id) } else { overviewPreviewDemand.remove(id) }
         }
-        if visible && previewSurfaceVisible && previewsEnabled { scheduleCapture() }
+        if visible && previewSurfaceVisible && allowsWindowCapture { scheduleCapture() }
     }
 
     private var previewDemand: Set<UUID> {
@@ -419,6 +431,7 @@ final class WindowStore: ObservableObject {
     }
 
     private func scheduleCapture() {
+        guard allowsWindowCapture else {return}
         captureDebounce?.cancel()
         let delay = !windowModeVisible && overviewVisible
             ? max(0.1, overviewPreviewNotBefore - ProcessInfo.processInfo.systemUptime) : 0.1

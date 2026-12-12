@@ -20,8 +20,10 @@ xcrun swiftc -swift-version 5 -parse-as-library -sdk "$SDK" -module-cache-path "
  Sources/DesktopBoxClickFeedback.swift Tests/DesktopBoxClickFeedbackTests.swift -o "$BUILD/DesktopBoxClickFeedbackTests"
 "$BUILD/DesktopBoxClickFeedbackTests"
 xcrun swiftc -swift-version 5 -parse-as-library -sdk "$SDK" -module-cache-path "$BUILD/module-cache" \
- Sources/DesktopBoxItemInteraction.swift Tests/DesktopBoxInteractionTests.swift -o "$BUILD/DesktopBoxInteractionTests"
+ Sources/DesktopBoxSelection.swift Sources/DesktopBoxItemInteraction.swift Tests/DesktopBoxInteractionTests.swift -o "$BUILD/DesktopBoxInteractionTests"
 "$BUILD/DesktopBoxInteractionTests"
+xcrun swiftc -swift-version 5 -parse-as-library -sdk "$SDK" -module-cache-path "$BUILD/module-cache" Sources/DesktopBoxCommand.swift Tests/DesktopBoxCommandTests.swift -framework AppKit -o "$BUILD/DesktopBoxCommandTests"
+"$BUILD/DesktopBoxCommandTests"
 python3 Tests/test_new_file_templates.py Resources/NewFileTemplates
 xcrun swiftc -swift-version 5 -parse-as-library -sdk "$SDK" -module-cache-path "$BUILD/module-cache" \
  Sources/DesktopNewFile.swift Sources/DesktopBoxFileOperations.swift Tests/DesktopNewFileTests.swift -framework AppKit -o "$BUILD/DesktopNewFileTests"
@@ -35,3 +37,4 @@ xcrun swiftc -swift-version 5 -parse-as-library -sdk "$SDK" -module-cache-path "
  "${sources[@]}" Vendor/LRUCache/LRUCache.swift Tests/DesktopBoxTests.swift -o "$BUILD/DesktopBoxTests" \
  -framework AppKit -framework SwiftUI -framework ApplicationServices -framework ScreenCaptureKit -framework Carbon
 "$BUILD/DesktopBoxTests"
+python3 Tests/test_publication_guard.py

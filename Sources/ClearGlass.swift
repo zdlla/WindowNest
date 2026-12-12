@@ -6,11 +6,12 @@ private struct WorkspaceGlassSurface<S: InsettableShape>: ViewModifier {
     let shape: S
     let interactive: Bool
     let clear: Bool
+    @Environment(\.workspaceCompatibility) private var compatibility
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     @ViewBuilder func body(content: Content) -> some View {
         Group {
-            if reduceTransparency || contrast == .increased {
+            if compatibility || reduceTransparency || contrast == .increased {
                 content.background(WorkspaceStyle.surface, in: shape)
             } else if #available(macOS 26, *) {
                 content.background(WorkspaceStyle.surface.opacity(clear ? 0.08 : 0.22), in: shape)
@@ -50,7 +51,7 @@ private struct TopOverviewPanelSurface: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         content.background {
-            if reduceTransparency || contrast == .increased || preferences.settings.effects == .minimal {
+            if reduceTransparency || contrast == .increased || preferences.settings.effectiveEffects == .minimal {
                 shape.fill(Color(nsColor: WorkspaceColors.overview))
             } else {
                 shape.fill(.regularMaterial)
@@ -68,10 +69,24 @@ private struct WorkspacePanelSurface: ViewModifier {
     let radius: CGFloat
     @EnvironmentObject private var preferences: AppearanceStore
     @ViewBuilder func body(content: Content) -> some View {
-        if preferences.settings.effects == .clearGlass {
+        if preferences.settings.effectiveEffects == .clearGlass {
             content.clearGlassSurface(in: RoundedRectangle(cornerRadius: radius, style: .continuous))
         } else {
             content.background(FolderSurface(radius: radius, panelBorder: true))
         }
     }
+}
+
+/// No live backdrop or new capture is needed on the conservative path.
+private struct WorkspaceMaterial<S:InsettableShape>:ViewModifier {
+    let shape:S
+    @Environment(\.workspaceCompatibility) private var compatibility
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @ViewBuilder func body(content:Content)->some View {
+        if compatibility || reduceTransparency {content.background(WorkspaceStyle.surface,in:shape)}
+        else {content.background(.regularMaterial,in:shape)}
+    }
+}
+extension View {
+    func workspaceMaterial<S:InsettableShape>(in shape:S)->some View {modifier(WorkspaceMaterial(shape:shape))}
 }

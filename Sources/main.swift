@@ -59,7 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
         desktopBoxes = DesktopFileBoxController(preferences: preferences)
         updates=UpdateController()
         updates.mayInstall={ [weak self] in self?.desktopBoxes.models.contains(where:{$0.fileOperationActive}) == false }
-        store = WindowStore(previewsEnabled: preferences.settings.previewsEnabled)
+        store = WindowStore(previewsEnabled: preferences.settings.previewsEnabled,compatibilityMode:preferences.settings.compatibilityMode)
         library = AppLibraryStore()
         files = FileSearchStore()
         if let storageError { store.message = "未能限制本机数据目录权限，保存与索引启动时会再次检查：\(storageError.localizedDescription)" }
@@ -320,13 +320,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
         }
         window?.backgroundColor = WorkspaceColors.canvas
         settingsController?.window?.backgroundColor = WorkspaceColors.canvas
-        pager?.minimalEffects = value.effects == .minimal
+        pager?.minimalEffects = value.effectiveEffects == .minimal
         pageButtons?.accent = value.accent == .system ? nil : value.accent.nsColor
-        pageButtons?.minimalEffects = value.effects == .minimal
-        pageButtons?.liquidFeedbackEnabled = value.effects.usesGlass
-        pageButtons?.clearGlassEnabled = value.effects == .clearGlass
+        pageButtons?.minimalEffects = value.effectiveEffects == .minimal
+        pageButtons?.liquidFeedbackEnabled = value.effectiveEffects.usesGlass
+        pageButtons?.clearGlassEnabled = value.effectiveEffects == .clearGlass
         toolbarActions?.accent = value.accent.nsColor
-        toolbarActions?.liquidFeedbackEnabled = value.effects.usesGlass
+        toolbarActions?.liquidFeedbackEnabled = value.effectiveEffects.usesGlass
+        store.setCompatibilityMode(value.compatibilityMode)
         if store.previewsEnabled != value.previewsEnabled { store.setPreviewsEnabled(value.previewsEnabled) }
         topOverview?.setEnabled(value.topOverviewEnabled)
         shortcuts?.apply()

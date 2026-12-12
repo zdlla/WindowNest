@@ -50,10 +50,37 @@ struct ApplicationTile: View {
     @ObservedObject var library: AppLibraryStore
     let app: SavedApplication
     var pinned = false
+    var discovered = false
     @LocalState private var hovered = false
     @LocalState private var dropTargeted = false
     private var running: Bool { app.bundleID.map { library.runningBundleIDs.contains($0) } ?? false }
+    private var subtitle: String { discovered ? "未收纳" : library.categoryName(app.categoryID) }
     var body: some View {
+        if discovered {
+            let url = URL(fileURLWithPath: app.path)
+            tile.help(app.path)
+                .onDrag { NSItemProvider(object: url as NSURL) }
+                .contextMenu {
+                    Button("打开") { library.launch(app) }
+                    Button("固定到常用应用") { library.add([url], category: nil, pin: true) }
+                    Menu("添加到分类") {
+                        Button("未分类") { library.add([url], category: nil) }
+                        ForEach(library.library.categories) { category in
+                            Button(category.name) { library.add([url], category: category.id) }
+                        }
+                    }
+                    Button("在访达中显示") { library.reveal(app) }
+                }
+        } else {
+            tile.help("打开 \(app.name)\n拖到其他图标前调整顺序；右键可固定或整理")
+                .onDrag { NSItemProvider(object: "windownest-app:\(app.id.uuidString)" as NSString) }
+                .onDrop(of: [.fileURL, .text], isTargeted: $dropTargeted) {
+                    library.acceptDrop($0, category: app.categoryID, pin: pinned, before: app.id)
+                }
+                .contextMenu { ApplicationActions(library: library, app: app, pinned: pinned) }
+        }
+    }
+    private var tile: some View {
         Button { library.launch(app) } label: {
             VStack(alignment: .center, spacing: pinned ? 6 : 8) {
                 Image(nsImage: library.icon(app.path)).resizable().interpolation(.high).frame(width: 80, height: 80)
@@ -66,7 +93,7 @@ struct ApplicationTile: View {
                     if !pinned {
                         HStack(spacing: 4) {
                             if running { Circle().frame(width: 4, height: 4).accessibilityLabel("正在运行") }
-                            Text(library.available(app) ? library.categoryName(app.categoryID) : "找不到应用")
+                            Text(library.available(app) ? subtitle : "找不到应用")
                                 .font(.system(size: 11)).lineLimit(1)
                         }.foregroundStyle(.secondary)
                     } else { Circle().fill(running ? Color.secondary : .clear).frame(width: 4, height: 4) }
@@ -76,13 +103,7 @@ struct ApplicationTile: View {
                 .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(accent.opacity(dropTargeted ? 0.8 : 0), lineWidth: 2))
                 .contentShape(RoundedRectangle(cornerRadius: 16))
         }.buttonStyle(NativePressStyle()).onHover { hovered = $0 }
-            .help("打开 \(app.name)\n拖到其他图标前调整顺序；右键可固定或整理")
-            .accessibilityLabel("打开 \(app.name)，\(pinned ? "常用应用" : library.categoryName(app.categoryID))\(running ? "，正在运行" : "")")
-            .onDrag { NSItemProvider(object: "windownest-app:\(app.id.uuidString)" as NSString) }
-            .onDrop(of: [.fileURL, .text], isTargeted: $dropTargeted) {
-                library.acceptDrop($0, category: app.categoryID, pin: pinned, before: app.id)
-            }
-            .contextMenu { ApplicationActions(library: library, app: app, pinned: pinned) }
+            .accessibilityLabel("打开 \(app.name)，\(pinned ? "常用应用" : subtitle)\(running ? "，正在运行" : "")")
     }
 }
 
@@ -102,9 +123,9 @@ struct AddApplicationsSheet: View {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField("搜索已安装应用", text: $library.pickerQuery).textFieldStyle(.plain).focused($pickerSearchFocused).accessibilityLabel("搜索已安装应用")
-                if !library.pickerQuery.isEmpty { Button { library.pickerQuery = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain) }
-            }.padding(.horizontal, 14).frame(height: 38).workspaceSearchSurface(focused: pickerSearchFocused).padding(.horizontal, 24).padding(.bottom, 16)
-            if library.catalogLoading {
+                if !library.pickerQuery.isEmpty { Button { library.pickerQuery = ""; pickerSearchFocused = true } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain) }
+            }.padding(.horizontal, 14).frame(height: 40).workspaceSearchSurface(focused: pickerSearchFocused).padding(.horizontal, 24).padding(.bottom, 16)
+            if library.catalogLoading && library.filteredCatalog.isEmpty {
                 VStack(spacing: 12) { ProgressView(); Text("正在读取应用列表…").foregroundStyle(.secondary) }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if library.filteredCatalog.isEmpty {
                 VStack(spacing: 12) {

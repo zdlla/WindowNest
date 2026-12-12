@@ -7,7 +7,7 @@
 | Cardinal | 本机 Rust 文件引擎；9 个工作区组件，含已记录的本地安全修订 | https://github.com/cardisoft/cardinal — 4c50734f9a09d88110f96652b43634b412f79449 | Cardinal-MIT.txt |
 | LRUCache | Swift 内存缓存实现 | https://github.com/nicklockwood/LRUCache — 1.3.0 / f0570e943ea4445d258113ba73f50cb2b7e564ac | LRUCache-MIT.txt |
 | Amethyst | 窗口键事件适配的改编部分 | https://github.com/ianyh/Amethyst — NativeWindowFocus.swift 所注明的改编 | Amethyst-MIT.txt |
-| Lucide | 9 个 SVG 及离线生成的 39 个文件类型 PNG；加入本地配色、底色和扩展名标签 | https://github.com/lucide-icons/lucide — 2026-11-19 内容快照；源码内附 SHA-256 | Lucide-ISC-MIT.txt（含 Feather 的 MIT 声明） |
+| Lucide | 保留的 10 个历史 SVG 来源快照；0.20.8 当前彩色填充 PNG 为项目原创，不使用其图形 | https://github.com/lucide-icons/lucide — 2026-11-19 内容快照；源码内附 SHA-256 | Lucide-ISC-MIT.txt（含 Feather 的 MIT 声明） |
 
 完整版权、许可、附加 NOTICE/COPYRIGHT 文本位于本目录和 Rust/ 子目录，随源码和 App 一起分发。应用的“开源软件声明”窗口也展示这些全文。不得只保留这份摘要而删除许可原文。
 

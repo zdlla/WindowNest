@@ -80,10 +80,12 @@ enum DesktopBoxDirectory {
         guard let walker = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.isDirectoryKey,.isPackageKey,.isSymbolicLinkKey],
             options: [.skipsSubdirectoryDescendants, .skipsPackageDescendants, .skipsHiddenFiles],
             errorHandler: { _, error in failure = error; return false }) else { throw CocoaError(.fileReadNoPermission) }
-        var result: [DesktopBoxItem] = []
+        var result: [DesktopBoxItem] = [],seen=Set<URL>()
         for case let child as URL in walker {
             if Task.isCancelled { throw CancellationError() }
+            guard seen.insert(child.standardizedFileURL).inserted else {continue}
             let values=try? child.resourceValues(forKeys:[.isDirectoryKey,.isPackageKey,.isSymbolicLinkKey])
+            if values == nil && !DesktopBoxFileOperations.exists(child) { continue }
             result.append(DesktopBoxItem(url:child,directory:values?.isDirectory == true,package:values?.isPackage == true,symbolicLink:values?.isSymbolicLink == true))
             if result.count >= 2000 { break }
         }
@@ -103,20 +105,136 @@ enum DesktopBoxDirectory {
     @Published private(set) var loading = false
     @Published var error: String?
     @Published var notice: String?
-    @Published var selectedItem:URL?
+    @Published private(set) var selection=DesktopBoxSelection()
+    var selectedItem:URL? {
+        get { selection.primary }
+        set { selection.replace(with:newValue) }
+    }
+    var selectedEntries:[DesktopBoxItem] { items.filter { selection.contains($0.url) } }
+    var clipboard:NSPasteboard = .general
+    func selectContextTargets(_ urls:[URL])->Bool {
+        let available=Set(items.map{$0.url.standardizedFileURL})
+        guard !urls.isEmpty,urls.allSatisfy({available.contains($0.standardizedFileURL)}) else {return false}
+        selection.selectAll(urls);renameTarget=nil;return true
+    }
+    func selectItem(_ url:URL,modifiers:NSEvent.ModifierFlags=[],preserveGroup:Bool=false) {
+        guard !fileOperationActive,items.contains(where:{$0.url==url}) else { return }
+        renameTarget=nil
+        selection.click(url,ordered:items.map(\.url),toggle:!modifiers.intersection([.control,.command]).isEmpty,range:modifiers.contains(.shift),preserveGroup:preserveGroup)
+    }
+    func selectAll() { guard !fileOperationActive else { return };renameTarget=nil;selection.selectAll(items.map(\.url)) }
     @Published var renameTarget:URL?
-    @Published private(set) var fileOperationActive = false
+    @Published var revealTarget:URL?
+    @Published var visibleColumns=1
+    private var history:[UUID:DesktopBoxHistory]=[:]
+    @Published private(set) var fileOperationActive = false { didSet { if !fileOperationActive { scheduleDirectoryRefresh() } } }
     var changed: (() -> Void)?
+    private var active=true
+    var isMonitoringDirectory:Bool {directoryMonitor != nil}
     private var request: Task<Void, Never>?
     private var generation = UUID()
-    init(_ configuration: DesktopBoxConfiguration) { self.configuration = configuration }
+    private var directoryMonitor:DesktopDirectoryMonitor?
+    private var monitoredPath:String?
+    private var monitorToken=UUID()
+    private var directoryRefresh:Task<Void,Never>?
+    private var refreshPending=false
+    private var interactionItems:Set<URL>=[]
+    func interaction(_ item:URL,active:Bool) {
+        if active { interactionItems.insert(item) } else { interactionItems.remove(item);scheduleDirectoryRefresh() }
+    }
+    private func scheduleDirectoryRefresh() {
+        guard active,refreshPending,!fileOperationActive,interactionItems.isEmpty,directoryRefresh == nil else { return }
+        directoryRefresh=Task { @MainActor [weak self] in
+            do { try await Task.sleep(for:.milliseconds(180)) } catch { return }
+            guard let self else { return };self.directoryRefresh=nil
+            guard self.refreshPending,!self.fileOperationActive,self.interactionItems.isEmpty else { return }
+            self.refreshPending=false;self.refresh(resume:false)
+        }
+    }
+    private func monitor(_ directory:URL) {
+        guard monitoredPath != directory.path else { return }
+        directoryMonitor=nil;monitoredPath=nil;monitorToken=UUID()
+        let token=monitorToken
+        do {
+            directoryMonitor=try DesktopDirectoryMonitor(directory:directory) { [weak self] in
+                DispatchQueue.main.async {
+                    guard let self,self.active,self.monitorToken==token else { return }
+                    self.refreshPending=true;self.scheduleDirectoryRefresh()
+                }
+            }
+            monitoredPath=directory.path;refreshPending=true;scheduleDirectoryRefresh()
+        } catch { /* Manual refresh remains available for unavailable volumes. */ }
+    }
+    private let recycle:(URL,URL)throws->Void
+    init(_ configuration: DesktopBoxConfiguration,recycle:@escaping (URL,URL)throws->Void = { try DesktopBoxFileOperations.trash($0,in:$1) }) {
+        self.configuration = configuration;self.recycle=recycle
+    }
     var folder: QuickFolder? { configuration.folders.first { $0.id == configuration.selected } ?? configuration.folders.first }
     var pathComponents:[String] { folder.flatMap { configuration.browsePaths?[$0.id.uuidString] } ?? [] }
-    func navigate(to components:[String]) {
+    func navigate(to components:[String],recordHistory:Bool=true) {
         guard !fileOperationActive,let folder else { return }
+        if recordHistory { history[folder.id,default:DesktopBoxHistory()].visit(from:pathComponents,to:components) }
         var paths=configuration.browsePaths ?? [:];paths[folder.id.uuidString]=components
-        selectedItem=nil;renameTarget=nil
+        selectedItem=nil;renameTarget=nil;revealTarget=nil;items=[];directoryMonitor=nil;monitoredPath=nil;monitorToken=UUID()
         configuration.browsePaths=paths;changed?();refresh()
+    }
+    func navigateHistory(back:Bool) {
+        guard !fileOperationActive,let folder,let path=history[folder.id,default:DesktopBoxHistory()].step(back:back,current:pathComponents) else { return }
+        navigate(to:path,recordHistory:false)
+    }
+    func moveSelection(_ offset:Int,extend:Bool) {
+        guard !fileOperationActive,!items.isEmpty else { return }
+        let index=selection.primary.flatMap { url in items.firstIndex{$0.url.standardizedFileURL==url} }
+        let next=index.map { min(items.count-1,max(0,$0+offset)) } ?? (offset<0 ? items.count-1 : 0)
+        selection.click(items[next].url,ordered:items.map(\.url),range:extend);renameTarget=nil;revealTarget=items[next].url
+    }
+    func openCurrentInFinder(using opener:(URL)->Bool = { NSWorkspace.shared.open($0) }) {
+        guard let folder else { return }
+        do {
+            let current=try DesktopBoxNavigation.directory(root:folder.resolvedURL(),components:pathComponents)
+            if !opener(current) { notice="无法在访达中打开当前文件夹。" }
+        } catch { notice="文件夹暂时无法访问，请连接磁盘或重新选择。" }
+    }
+    @discardableResult func copySelection(to board:NSPasteboard? = nil)->Bool {
+        guard !fileOperationActive else {return false}
+        let board=board ?? clipboard,urls=selectedEntries.map { $0.url as NSURL }
+        guard !urls.isEmpty else { notice="请先选中要复制的文件。";return false }
+        board.clearContents()
+        guard board.writeObjects(urls) else { notice="文件未能写入剪贴板，请重试。";return false };return true
+    }
+    func paste(move:Bool=false,from board:NSPasteboard? = nil) {
+        guard !fileOperationActive else { return }
+        let board=board ?? clipboard
+        let urls=(board.readObjects(forClasses:[NSURL.self],options:[.urlReadingFileURLsOnly:true]) as? [NSURL] ?? []).map { ($0 as URL).standardizedFileURL }.filter(\.isFileURL)
+        guard !urls.isEmpty else { notice="剪贴板中没有可粘贴的文件。";return }
+        var seen=Set<URL>();transfer(urls.filter { seen.insert($0).inserted },move:move,clipboard:move ? board : nil)
+    }
+    func duplicateSelection() { transfer(selectedEntries.map(\.url),move:false) }
+    private func transfer(_ urls:[URL],move:Bool,clipboard:NSPasteboard?=nil) {
+        guard !fileOperationActive,!urls.isEmpty,let folder else { return }
+        let path=pathComponents,clipboardCount=clipboard?.changeCount
+        fileOperationActive=true;notice=nil;renameTarget=nil
+        Task { @MainActor in
+            defer { self.fileOperationActive=false }
+            do {
+                let result=try await Task.detached(priority:.userInitiated) { ()throws -> ([URL],Int) in
+                    let target=try DesktopBoxNavigation.directory(root:folder.resolvedURL(),components:path)
+                    var completed:[URL]=[],failed=0
+                    for url in urls {
+                        do { completed.append(try (move ? DesktopBoxFileOperations.move(url,into:target) : DesktopBoxFileOperations.copy(url,into:target))) }
+                        catch { failed+=1 }
+                    }
+                    return (completed,failed)
+                }.value
+                if let clipboard,clipboard.changeCount==clipboardCount,result.1==0 {
+                    clipboard.clearContents();clipboard.writeObjects(result.0.map{$0 as NSURL})
+                }
+                if self.active && self.folder?.id==folder.id && self.pathComponents==path {
+                    if !result.0.isEmpty { self.selection.selectAll(result.0);self.revealTarget=result.0.first };self.refresh(resume:false)
+                    if result.1>0 { self.notice="\(result.0.count) 个项目已完成，\(result.1) 个未完成；未完成的源项目保留。" }
+                }
+            } catch { self.notice="无法完成文件操作：\(error.localizedDescription)" }
+        }
     }
     func enter(_ item:DesktopBoxItem) {
         guard item.acceptsChildren,items.contains(where:{$0.id==item.id}) else { return }
@@ -132,8 +250,8 @@ enum DesktopBoxDirectory {
                     let root=try DesktopBoxNavigation.directory(root:folder.resolvedURL(),components:path)
                     return try DesktopBoxFileOperations.createFolder(in:root)
                 }.value
-                if self.folder?.id==folder.id && self.pathComponents==path {
-                    self.selectedItem=created;self.renameTarget=created;self.refresh()
+                if self.active && self.folder?.id==folder.id && self.pathComponents==path {
+                    self.selectedItem=created;self.renameTarget=created;self.refresh(resume:false)
                 }
             } catch { self.notice="新建文件夹失败：\(error.localizedDescription)" }
         }
@@ -172,7 +290,7 @@ enum DesktopBoxDirectory {
                     }
                     throw DesktopBoxFileError.collision
                 }.value
-                if self.folder?.id==folder.id && self.pathComponents==path { self.selectedItem=created;self.refresh() }
+                if self.active && self.folder?.id==folder.id && self.pathComponents==path { self.selectedItem=created;self.refresh(resume:false) }
                 completion(nil)
             } catch { completion(error.localizedDescription) }
         }
@@ -181,31 +299,83 @@ enum DesktopBoxDirectory {
         guard !fileOperationActive,items.contains(where:{$0.id==item.id}) else { return }
         selectedItem=item.url;renameTarget=item.url
     }
-    func select(_ folder: QuickFolder) { selectedItem=nil;renameTarget=nil;configuration.selected = folder.id; changed?(); refresh() }
+    var selectedEntry:DesktopBoxItem? { items.first { $0.url.standardizedFileURL.path==selectedItem?.standardizedFileURL.path } }
+    func trash(_ item:DesktopBoxItem) {
+        trash([item])
+    }
+    func trashSelection() { trash(selectedEntries) }
+    private func trash(_ entries:[DesktopBoxItem]) {
+        guard !fileOperationActive,let folder,!entries.isEmpty,entries.allSatisfy({ entry in items.contains(where:{$0.id==entry.id}) }) else { return }
+        let path=pathComponents,recycle=self.recycle
+        fileOperationActive=true;notice=nil;renameTarget=nil
+        Task { @MainActor in
+            defer { self.fileOperationActive=false }
+            do {
+                let result=try await Task.detached(priority:.userInitiated) { ()throws -> (Set<URL>,Int) in
+                    let root=try DesktopBoxNavigation.directory(root:folder.resolvedURL(),components:path)
+                    var removed=Set<URL>(),failed=0
+                    for item in entries {
+                        do { try recycle(item.url,root);removed.insert(item.url) }
+                        catch { failed+=1 }
+                    }
+                    return (removed,failed)
+                }.value
+                if self.active && self.folder?.id==folder.id && self.pathComponents==path {
+                    self.selection.remove(result.0,ordered:self.items.map(\.url));self.refresh(resume:false)
+                    self.notice=result.1==0 ? "已移到废纸篓，可在访达中恢复。" : "已移走 \(result.0.count) 个项目；\(result.1) 个未能移走，仍保留在原处。"
+                }
+            } catch { self.notice="未能移到废纸篓：\(error.localizedDescription)" }
+        }
+    }
+    func select(_ folder: QuickFolder) { guard self.folder?.id != folder.id else { return }; items=[];directoryMonitor=nil;monitoredPath=nil;monitorToken=UUID();selectedItem=nil;renameTarget=nil;revealTarget=nil;configuration.selected = folder.id; changed?(); refresh() }
     func stop(clearSelection:Bool=true) {
+        active=false
         generation = UUID(); request?.cancel(); request = nil; items = []; loading = false
+        directoryRefresh?.cancel();directoryRefresh=nil;refreshPending=false
+        directoryMonitor=nil;monitoredPath=nil;monitorToken=UUID();interactionItems=[]
+        revealTarget=nil
         if clearSelection { selectedItem=nil;renameTarget=nil }
     }
-    func refresh() {
-        stop(clearSelection:false)
-        guard let folder else { return }
-        let token = generation,path=pathComponents; loading = true; error = nil
-        request = Task { [weak self] in
-            let worker = Task.detached(priority: .utility) { try DesktopBoxDirectory.read(DesktopBoxNavigation.directory(root:folder.resolvedURL(),components:path)) }
-            let result = await withTaskCancellationHandler(operation: { await worker.result }, onCancel: { worker.cancel() })
-            guard let self, !Task.isCancelled, self.generation == token else { return }
-            self.loading = false
+    func refresh(resume:Bool=true) {
+        if resume {active=true}
+        guard active else {return}
+        if fileOperationActive || !interactionItems.isEmpty { refreshPending=true;loading=true;return }
+        guard let folder else { stop();return }
+        generation=UUID();request?.cancel()
+        let token=generation,path=pathComponents,knownDirectory=directoryMonitor?.currentDirectory
+        loading=true;error=nil
+        request=Task { [weak self] in
+            let worker=Task.detached(priority:.utility) { ()throws -> (URL,[DesktopBoxItem],[String]) in
+                let root=try folder.resolvedURL().standardizedFileURL.resolvingSymlinksInPath()
+                var components=path
+                var current=try DesktopBoxNavigation.directory(root:root,components:components)
+                if let knownDirectory,root.path=="/" || knownDirectory.path==root.path || knownDirectory.path.hasPrefix(root.path+"/"),
+                   (try? knownDirectory.resourceValues(forKeys:[.isDirectoryKey]).isDirectory)==true {
+                    current=knownDirectory
+                    components=knownDirectory.path==root.path ? [] : String(knownDirectory.path.dropFirst(root.path=="/" ? 1 : root.path.count+1)).split(separator:"/").map(String.init)
+                }
+                while (try? current.resourceValues(forKeys:[.isDirectoryKey]).isDirectory) != true && !components.isEmpty {
+                    components.removeLast();current=try DesktopBoxNavigation.directory(root:root,components:components)
+                }
+                return (current,try DesktopBoxDirectory.read(current),components)
+            }
+            let result=await withTaskCancellationHandler(operation:{ await worker.result },onCancel:{ worker.cancel() })
+            guard let self,!Task.isCancelled,self.generation==token else { return }
+            if self.fileOperationActive || !self.interactionItems.isEmpty { self.refreshPending=true;self.scheduleDirectoryRefresh();return }
+            self.loading=false
             switch result {
-            case .success(let items):
-                self.items = items
-                // Enumerator URLs can carry a base URL while newly created URLs
-                // are absolute. Compare their normalized paths, not URL storage.
-                if let selected=self.selectedItem,!items.contains(where:{$0.url.standardizedFileURL.path==selected.standardizedFileURL.path}) { self.selectedItem=nil;self.renameTarget=nil }
-            case .failure: self.error = "无法访问所选文件夹，请连接磁盘或重新选择。"
+            case .success(let (directory,items,components)):
+                if self.fileOperationActive || !self.interactionItems.isEmpty { self.refreshPending=true;self.scheduleDirectoryRefresh();return }
+                if components != path { var paths=self.configuration.browsePaths ?? [:];paths[folder.id.uuidString]=components;self.configuration.browsePaths=paths;self.changed?() }
+                self.items=items
+                self.selection.retain(items.map(\.url))
+                if let target=self.renameTarget,!items.contains(where:{$0.url==target}) { self.renameTarget=nil }
+                self.monitor(directory)
+            case .failure:self.items=[];self.selectedItem=nil;self.renameTarget=nil;self.error="无法访问所选文件夹，请连接磁盘或重新选择。"
             }
         }
     }
-    func add(_ urls: [URL]) {
+    func add(_ urls: [URL],resume:Bool=true) {
         do {
             var next = configuration
             for url in urls {
@@ -213,10 +383,12 @@ enum DesktopBoxDirectory {
                 if !next.folders.contains(where: { $0.path == value.path }) { next.folders.append(value) }
                 next.selected = next.folders.first(where: { $0.path == value.path })?.id
             }
-            configuration = next; changed?(); refresh()
+            directoryMonitor=nil;monitoredPath=nil;monitorToken=UUID()
+            configuration = next; changed?(); refresh(resume:resume)
         } catch { self.error = "无法添加这个文件夹，请重新选择。" }
     }
     func remove(_ id: UUID) {
+        directoryMonitor=nil;monitoredPath=nil;monitorToken=UUID()
         configuration.folders.removeAll { $0.id == id }
         if configuration.selected == id { configuration.selected = configuration.folders.first?.id }
         changed?(); refresh()
@@ -255,7 +427,7 @@ enum DesktopBoxDirectory {
                     guard urls.allSatisfy({ (try? $0.resourceValues(forKeys:[.isDirectoryKey]).isDirectory) == true }) else {
                         self.notice = "请先添加一个文件夹选项卡，再拖入文件。"; return
                     }
-                    self.add(urls)
+                    self.add(urls,resume:false)
                 } else if let destination {
                     let failures = await Task.detached(priority:.userInitiated) {
                         var failed=0
@@ -275,7 +447,7 @@ enum DesktopBoxDirectory {
                         } catch { failed=urls.count }
                         return failed
                     }.value
-                    if self.folder?.id == destination.id && self.pathComponents==destinationPath { self.refresh() }
+                    if self.folder?.id == destination.id && self.pathComponents==destinationPath { self.refresh(resume:false) }
                     self.notice = failures == 0 ? "已移动到目标文件夹" : "\(urls.count-failures) 项已移动，\(failures) 项未完成。未移除的源项目会保留，请在访达中检查。"
                 }
             } catch { self.notice = "无法接收拖入项目，请从访达拖入本机文件或文件夹。" }
@@ -283,9 +455,9 @@ enum DesktopBoxDirectory {
         return true
     }
 
-    func rename(_ source:URL, folder:QuickFolder, to name:String, tab:Bool) {
+    func rename(_ source:URL, folder:QuickFolder, to name:String, tab:Bool,components:[String]? = nil) {
         guard !fileOperationActive else { return }
-        let path=pathComponents
+        let path=components ?? pathComponents
         fileOperationActive=true;notice=nil
         Task { @MainActor in
             defer { self.fileOperationActive=false }
@@ -298,9 +470,12 @@ enum DesktopBoxDirectory {
                 if tab, let index=self.configuration.folders.firstIndex(where:{$0.id==folder.id}) {
                     self.configuration.folders[index]=try QuickFolder(url:updated,id:folder.id);self.changed?()
                 }
-                if self.folder?.id == folder.id {
-                    if !tab { self.selectedItem=updated;self.renameTarget=nil }
-                    self.refresh()
+                if self.active && self.folder?.id == folder.id && self.pathComponents==path {
+                    if !tab {
+                        self.selection.renamed(source,to:updated)
+                        self.renameTarget=nil
+                    }
+                    self.refresh(resume:false)
                 }
             } catch { self.notice = "重命名未完成：\(error.localizedDescription)" }
         }
@@ -313,7 +488,7 @@ enum DesktopBoxDirectory {
     @Published private(set) var enabled = true
     @Published private(set) var showOnLaunch=true
     @Published var workspaceSelection: UUID?
-    private var workspaceVisible = false
+    @Published private(set) var workspaceVisible = false
     private var windows: [UUID: NSWindow] = [:]
     private let preferences: AppearanceStore
     private let configURL: URL
@@ -577,7 +752,7 @@ enum DesktopBoxDirectory {
         catch { self.error = "无法保存桌面文件盒设置。" }
     }
     func embeddedView(_ model:DesktopBoxModel)->some View {
-        DesktopFileBoxView(model:model,onCollapse:{[weak self] in self?.setCollapsed(model,!model.collapsed)},onAdd:{[weak self] in self?.choose(model,parent:NSApp.keyWindow)},onNew:{[weak self] in self?.create()},onLock:{[weak self] in self?.setLocked(model,!model.locked)},onClose:{[weak self] in self?.windows[model.configuration.id]?.close()},onRename:{[weak self] item,tab in self?.rename(model,item:item,tab:tab,parent:NSApp.keyWindow)},embedded:true)
+        DesktopFileBoxView(model:model,onCollapse:{[weak self] in self?.setCollapsed(model,!model.collapsed)},onAdd:{[weak self] in self?.choose(model,parent:NSApp.keyWindow)},onNew:{[weak self] in self?.create()},onLock:{[weak self] in self?.setLocked(model,!model.locked)},onClose:{[weak self] in self?.windows[model.configuration.id]?.close()},onRename:{[weak self] item,tab in self?.rename(model,item:item,tab:tab,parent:NSApp.keyWindow)},embedded:true,inputEnabled:workspaceVisible)
     }
     func shutdown() {
         shuttingDown=true;startupTask?.cancel()
@@ -600,9 +775,12 @@ private struct DesktopFileBoxView: View {
     let onClose: () -> Void
     let onRename:(DesktopBoxItem?,QuickFolder?)->Void
     var embedded=false
+    var inputEnabled=true
+    private var simpleMotion:Bool { reduceMotion || preferences.settings.effectiveEffects == .minimal }
     private var folded:Bool { model.collapsed && !embedded }
     @DesktopBoxState private var contentDropTargeted = false
     @DesktopBoxState private var tabsDropTargeted = false
+    @Namespace private var folderHighlight
     @DesktopBoxState private var childDropTarget:URL?
     @DesktopBoxState private var previewURL:URL?
     @DesktopBoxState private var creatingFile=false
@@ -623,15 +801,15 @@ private struct DesktopFileBoxView: View {
                         ForEach(Array(model.configuration.folders.enumerated()), id: \.element.id) { index, folder in
                             Button { model.select(folder) } label: {
                                 Text(folder.name).lineLimit(1).padding(.horizontal,12).frame(height:28)
-                                    .background(model.folder?.id == folder.id ? accent.opacity(0.16) : .clear, in: Capsule())
-                            }.buttonStyle(NativePressStyle(scaleLabel:true)).nativeHoverFeedback(in:Capsule(),selected:model.folder?.id == folder.id).contextMenu {
+                                    .font(.system(size:12,weight:.medium)).contentShape(Capsule())
+                            }.buttonStyle(NativePressStyle()).workspaceTab(model.folder?.id == folder.id, in:folderHighlight).contextMenu {
                                 Button("重命名文件夹…") { onRename(nil,folder) }
                                 Button("向左移") { model.move(folder.id, by:-1) }.disabled(index == 0)
                                 Button("向右移") { model.move(folder.id, by:1) }.disabled(index == model.configuration.folders.count-1)
                                 Button("移除选项卡") { model.remove(folder.id) }
                             }
                         }
-                    }
+                    }.workspaceTabMotion(model.folder?.id)
                 }.scrollIndicators(.never)
                     .background(accent.opacity(tabsDropTargeted ? 0.16 : 0),in:Capsule())
                     .onDrop(of:[UTType.fileURL],isTargeted:$tabsDropTargeted) { providers in
@@ -640,11 +818,9 @@ private struct DesktopFileBoxView: View {
                     }
                     .help("拖入文件夹可添加选项卡")
                 }
-                Button(action:onCollapse) { Image(systemName:model.collapsed ? "chevron.down" : "chevron.up") }
-                    .help(model.collapsed ? "展开文件盒" : "折叠文件盒").accessibilityLabel(model.collapsed ? "展开文件盒" : "折叠文件盒")
-                Button(action:onAdd) { Image(systemName:"folder.badge.plus") }.help("添加文件夹选项卡")
-                Button { model.refresh() } label: { Image(systemName:"arrow.clockwise") }.help("刷新当前文件夹")
-                Button(action:onLock) { Image(systemName:model.locked ? "pin.fill" : "pin") }.help(model.locked ? "解锁位置与尺寸" : "固定到桌面，锁住位置与尺寸")
+                Button(action:onCollapse) { Image(systemName:"chevron.up").rotationEffect(.degrees(model.collapsed ? 180 : 0)).animation(simpleMotion ? nil : WorkspaceMotion.selection(false),value:model.collapsed).frame(width:26,height:26).contentShape(Circle()) }
+                    .workspaceCompactAction(model.collapsed ? "展开文件盒" : "折叠文件盒")
+                Button(action:onLock) { Image(systemName:model.locked ? "pin.fill" : "pin").frame(width:26,height:26).contentShape(Circle()) }.workspaceCompactAction(model.locked ? "解锁位置与尺寸" : "固定到桌面，锁住位置与尺寸")
                 Menu {
                     Picker("主题", selection: $model.configuration.theme) {
                         Text("跟随系统").tag("system"); Text("浅色").tag("light"); Text("深色").tag("dark")
@@ -656,40 +832,62 @@ private struct DesktopFileBoxView: View {
                     ForEach([0.55,0.75,0.88,1.0],id:\.self) { value in
                         Button("\(Int(value*100))%\(model.configuration.opacity == value ? " ✓" : "")") { model.configuration.opacity = value }
                     }
-                } label: { Image(systemName:"slider.horizontal.3") }.menuStyle(.borderlessButton).fixedSize().help("文件盒主题与布局")
-                Button(action:onClose) { Image(systemName:"xmark") }.help("收起文件盒，可从设置恢复")
-            }.font(.system(size:12)).buttonStyle(.borderless).padding(10)
+                } label: { Image(systemName:"slider.horizontal.3").frame(width:26,height:26) }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tint(.primary)
+                    .nativeHoverFeedback(in:Circle()).help("文件盒主题与布局").accessibilityLabel("文件盒主题与布局")
+                Button(action:onClose) { Image(systemName:"xmark").frame(width:26,height:26).contentShape(Circle()) }.workspaceCompactAction("收起文件盒，可从设置恢复")
+            }.font(.system(size:12,weight:.medium)).buttonStyle(.borderless).padding(10)
+                .background(WorkspaceStyle.chrome.opacity(0.55))
+                .workspaceArrival(on:folded)
             if !folded {
             Divider()
             if let folder=model.folder {
                 HStack(spacing:8) {
-                    Button { model.navigate(to:Array(model.pathComponents.dropLast())) } label:{Image(systemName:"chevron.left")}
-                        .disabled(model.pathComponents.isEmpty || model.fileOperationActive).help("返回上一级")
-                    ScrollView(.horizontal) {
-                        HStack(spacing:5) {
-                            Button(folder.name) { model.navigate(to:[]) }
-                            ForEach(Array(model.pathComponents.enumerated()),id:\.offset) { index,name in
-                                Image(systemName:"chevron.right").font(.system(size:8)).foregroundStyle(.tertiary)
-                                Button(name) { model.navigate(to:Array(model.pathComponents.prefix(index+1))) }
+                    if model.pathComponents.isEmpty {
+                        HStack(spacing:6) {
+                            Text("\(model.items.count) 个项目")
+                            if !model.selection.urls.isEmpty {
+                                Text("·")
+                                Text("已选中 \(model.selection.urls.count) 个").foregroundStyle(accent)
                             }
-                        }
-                    }.scrollIndicators(.never)
+                        }.font(.system(size:11,weight:.medium)).monospacedDigit().lineLimit(1)
+                            .foregroundStyle(WorkspaceStyle.secondary).padding(.leading,4)
+                            .frame(maxWidth:.infinity,alignment:.leading)
+                    } else {
+                        Button { model.navigate(to:Array(model.pathComponents.dropLast())) } label:{Image(systemName:"chevron.left").frame(width:24,height:22).contentShape(Circle())}
+                            .workspaceCompactAction("返回上一级")
+                            .disabled(model.pathComponents.isEmpty || model.fileOperationActive)
+                        ScrollView(.horizontal) {
+                            HStack(spacing:5) {
+                                Button(folder.name) { model.navigate(to:[]) }
+                                ForEach(Array(model.pathComponents.enumerated()),id:\.offset) { index,name in
+                                    Image(systemName:"chevron.right").font(.system(size:8)).foregroundStyle(.tertiary)
+                                    Button(name) { model.navigate(to:Array(model.pathComponents.prefix(index+1))) }
+                                }
+                            }
+                        }.scrollIndicators(.never)
+                    }
                     Menu {
                         Button("新建文件夹") { model.createFolder() }
                         newFileCommands
-                    } label:{Image(systemName:"plus")}.menuStyle(.borderlessButton).fixedSize()
+                    } label:{Image(systemName:"plus").frame(width:24,height:22)}.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tint(.primary)
+                        .nativeHoverFeedback(in:Circle()).accessibilityLabel("新建文件夹或文件")
                         .disabled(model.fileOperationActive).help("在当前目录新建文件夹或文件")
-                }.font(.system(size:11)).buttonStyle(.borderless).padding(.horizontal,12).padding(.vertical,6)
+                    Button { model.trashSelection() } label:{ Image(systemName:"trash").frame(width:24,height:22).contentShape(Circle()) }
+                        .workspaceCompactAction("移到废纸篓")
+                        .disabled(model.selection.urls.isEmpty || model.fileOperationActive)
+                        .help("将选中的文件或文件夹移到废纸篓（⌘⌫）").accessibilityLabel("移到废纸篓")
+                }.font(.system(size:12)).buttonStyle(.borderless).padding(.horizontal,10).padding(.vertical,5)
                 Divider()
             }
             Group {
             if model.folder == nil {
                 VStack(spacing:12) {
                     Image(systemName:"folder.badge.plus").font(.system(size:32)).foregroundStyle(accent)
-                    Text("拖入文件夹，或选择文件夹").font(.system(size:16,weight:.semibold))
-                    Button("选择文件夹…", action:onAdd).buttonStyle(.borderedProminent)
+                    Text("把文件夹拖到这里").font(.system(size:16,weight:.semibold))
+                    Button("选择文件夹…", action:onAdd).libraryButton(prominent:true)
                 }.frame(maxWidth:.infinity,maxHeight:.infinity)
-            } else if model.loading { ProgressView().frame(maxWidth:.infinity,maxHeight:.infinity) }
+            } else if model.loading && model.items.isEmpty { ProgressView().frame(maxWidth:.infinity,maxHeight:.infinity) }
             else if let error = model.error {
                 Text(error).foregroundStyle(.secondary).padding().frame(maxWidth:.infinity,maxHeight:.infinity)
             } else if model.items.isEmpty {
@@ -699,23 +897,40 @@ private struct DesktopFileBoxView: View {
                 }.frame(maxWidth:.infinity,maxHeight:.infinity)
             } else {
                 GeometryReader { geometry in
+                ScrollViewReader { scroll in
                 ScrollView {
-                    LazyVGrid(columns:model.configuration.list ? Array(repeating:GridItem(.flexible(),spacing:12,alignment:.leading),count:DesktopBoxLayout.columns(width:geometry.size.width,textWidth:(String(repeating:"文",count:15) as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:13)]).width,iconWidth:26)) : [GridItem(.adaptive(minimum:108,maximum:152),spacing:12)],alignment:.leading,spacing:model.configuration.list ? 4 : 10) {
+                    VStack(spacing:0) {
+                    LazyVGrid(columns:model.configuration.list ? Array(repeating:GridItem(.flexible(),spacing:12,alignment:.leading),count:DesktopBoxLayout.columns(width:geometry.size.width,textWidth:(String(repeating:"文",count:15) as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:13)]).width,iconWidth:26)) : [GridItem(.adaptive(minimum:108,maximum:152),spacing:12)],alignment:.leading,spacing:model.configuration.list ? 2 : 4) {
                         ForEach(model.items) { item in
-                            itemView(item)
+                            itemView(item).id(item.id)
                         }
-                    }.padding(10)
+                    }.padding(.horizontal,10).padding(.vertical,6)
+                    Color.clear.contentShape(Rectangle()).frame(minHeight:16,maxHeight:.infinity)
+                        .onTapGesture { model.selectedItem=nil;model.renameTarget=nil }
+                    }.frame(minHeight:geometry.size.height,alignment:.top)
+                }
+                .onAppear { updateColumns(geometry.size.width) }
+                .onChange(of:geometry.size.width) { _,width in updateColumns(width) }
+                .onChange(of:model.configuration.list) { _,_ in updateColumns(geometry.size.width) }
+                .onChange(of:model.revealTarget) { _,target in
+                    if let target,model.items.contains(where:{$0.url==target}) { scroll.scrollTo(target);model.revealTarget=nil }
+                }
+                .onChange(of:model.loading) { _,loading in
+                    if !loading,let target=model.revealTarget,model.items.contains(where:{$0.url==target}) { scroll.scrollTo(target);model.revealTarget=nil }
+                }
                 }
                 }
             }
             }
             .frame(maxWidth:.infinity,maxHeight:.infinity)
-            .background(Color(nsColor:.textBackgroundColor).opacity(0.10))
+            .workspaceArrival(on:model.folder?.id)
+            .workspaceArrival(on:model.pathComponents)
+            .background(WorkspaceStyle.canvas.opacity(0.12))
             .background {
                 Color.clear.contentShape(Rectangle())
                     .onTapGesture { model.selectedItem=nil;model.renameTarget=nil }
             }
-            .contextMenu { directoryCommands }
+            .background(DesktopBoxInput(enabled:inputEnabled && !folded && !creatingFile,folderAvailable:model.folder != nil,busy:model.fileOperationActive,canGoUp:!model.pathComponents.isEmpty,columns:model.visibleColumns,command:performCommand,addFolder:onAdd,newFile:presentNewFile,fromTemplate:chooseFileTemplate,contextCommand:folderContextCommand).frame(maxWidth:.infinity,maxHeight:.infinity))
             .onDrop(of:[UTType.fileURL],isTargeted:$contentDropTargeted) { providers in
                 contentDropTargeted=false;tabsDropTargeted=false
                 return model.receiveDrop(providers,asTabs:false)
@@ -723,7 +938,7 @@ private struct DesktopFileBoxView: View {
             .overlay {
                 if contentDropTargeted && childDropTarget == nil {
                     RoundedRectangle(cornerRadius:10).fill(accent.opacity(0.10)).overlay(RoundedRectangle(cornerRadius:10).strokeBorder(accent,lineWidth:2))
-                        .overlay(Text(model.folder == nil ? "添加文件夹选项卡" : "移动到当前文件夹").padding(10).background(.regularMaterial,in:Capsule()))
+                        .overlay(Text(model.folder == nil ? "添加文件夹选项卡" : "移动到当前文件夹").padding(10).workspaceMaterial(in:Capsule()))
                         .allowsHitTesting(false)
                 }
             }
@@ -732,18 +947,19 @@ private struct DesktopFileBoxView: View {
         .frame(maxWidth:.infinity,maxHeight:.infinity)
         .background {
             Color.clear.workspacePanelSurface(radius:12)
-                .opacity(reduceTransparency || preferences.settings.effects == .minimal ? 1 : min(1,max(0.45,model.configuration.opacity)))
+                .opacity(reduceTransparency || preferences.settings.effectiveEffects == .minimal ? 1 : min(1,max(0.45,model.configuration.opacity)))
         }
-        .overlay(alignment:.top) { accent.opacity(0.14).frame(height:1).allowsHitTesting(false) }
+        
         .background(DesktopBoxWindowCapture(reference:hostingWindow).frame(width:0,height:0))
         .clipShape(RoundedRectangle(cornerRadius:12,style:.continuous))
+        .overlay(RoundedRectangle(cornerRadius:12,style:.continuous).strokeBorder(.primary.opacity(0.13),lineWidth:0.75).allowsHitTesting(false))
         .overlay(alignment:.bottomTrailing) {
             if !model.locked && !folded { DesktopBoxResizeHandle().frame(width:18,height:18).help("拖动调整大小") }
         }
         .overlay(alignment:.bottom) {
             if let notice=model.notice {
                 HStack { Text(notice).font(.system(size:12)).lineLimit(3);Button { model.notice=nil } label:{Image(systemName:"xmark")} }
-                    .padding(8).background(.regularMaterial,in:RoundedRectangle(cornerRadius:10)).padding(8)
+                    .padding(8).workspaceMaterial(in:RoundedRectangle(cornerRadius:10)).padding(8)
             }
         }
         .overlay(alignment:.top) { if model.fileOperationActive { ProgressView().controlSize(.small).padding(8) } }
@@ -767,6 +983,40 @@ private struct DesktopFileBoxView: View {
     private func presentNewFile(_ kind:DesktopNewFileKind) {
         guard !model.fileOperationActive else { return }
         newFileKind=kind;createError=nil;hostingWindow.beginModal();creatingFile=true
+    }
+    private func updateColumns(_ width:CGFloat) {
+        let count=model.configuration.list ? DesktopBoxLayout.columns(width:width,textWidth:(String(repeating:"文",count:15) as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:13)]).width,iconWidth:26) : max(1,Int((width-20+12)/(108+12)))
+        if model.visibleColumns != count { model.visibleColumns=count }
+    }
+    private var folderContextCommand:(DesktopBoxCommand)->Void {
+        let folder=model.folder?.id,path=model.pathComponents
+        return { action in
+            guard model.folder?.id==folder,model.pathComponents==path else {model.notice="文件夹位置已变化，请重新打开菜单。";return}
+            performCommand(action)
+        }
+    }
+    private func performCommand(_ command:DesktopBoxCommand) {
+        guard inputEnabled,!folded else { return }
+        if model.fileOperationActive && command != .openFinder { return }
+        switch command {
+        case .copy:model.copySelection();case .paste:model.paste();case .movePaste:model.paste(move:true)
+        case .duplicate:model.duplicateSelection();case .selectAll:model.selectAll()
+        case .rename:if model.selectedEntries.count==1,let item=model.selectedEntry { model.requestRename(item);model.revealTarget=item.url }
+        case .open:
+            let entries=model.selectedEntries
+            if entries.count==1,let item=entries.first,item.acceptsChildren { model.enter(item) }
+            else { for item in entries { NSWorkspace.shared.open(item.url) } }
+        case .preview:if let item=model.selectedEntry { previewURL=item.url }
+        case .trash:model.trashSelection()
+        case .parent:if !model.pathComponents.isEmpty { model.navigate(to:Array(model.pathComponents.dropLast())) }
+        case .back:model.navigateHistory(back:true);case .forward:model.navigateHistory(back:false)
+        case .newFolder:model.createFolder();case .refresh:model.refresh();case .openFinder:model.openCurrentInFinder()
+        case .icons:model.configuration.list=false;case .list:model.configuration.list=true
+        case .close:onClose()
+        case .fileUndoUnavailable:model.notice="文件盒暂不支持撤销文件变更；删除的项目可在废纸篓恢复。"
+        case .deselect:model.selectedItem=nil;model.renameTarget=nil
+        case .arrow(let offset,let extend):model.moveSelection(offset,extend:extend)
+        }
     }
     private func chooseFileTemplate() {
         guard !model.fileOperationActive,let window=hostingWindow.window ?? NSApp.keyWindow else { return }
@@ -795,16 +1045,26 @@ private struct DesktopFileBoxView: View {
         Button("返回上一级") { model.navigate(to:Array(model.pathComponents.dropLast())) }.disabled(model.pathComponents.isEmpty || model.fileOperationActive)
     }
     private func itemView(_ item: DesktopBoxItem) -> some View {
-        DesktopBoxItemCell(item:item,icon:FileTypeIcons.shared.image(for:item.url,directory:item.directory),large:!model.configuration.list,
-            selected:model.selectedItem?.standardizedFileURL.path==item.url.standardizedFileURL.path,
-            renameRequested:model.renameTarget?.standardizedFileURL.path==item.url.standardizedFileURL.path,disabled:model.fileOperationActive,
-            accent:NSColor(accent),reducedMotion:reduceMotion || preferences.settings.effects == .minimal,
-            onSelect:{ model.selectedItem=item.url },onDeselect:{ model.selectedItem=nil;model.renameTarget=nil },
+        let folder=model.folder,path=model.pathComponents
+        return DesktopBoxItemCell(item:item,icon:FileTypeIcons.shared.image(for:item.url,directory:item.directory),large:!model.configuration.list,
+            selected:model.selection.contains(item.url),selectedURLs:model.selection.urls,
+            renameRequested:model.renameTarget?.standardizedFileURL.path==item.url.standardizedFileURL.path,disabled:model.fileOperationActive || !inputEnabled,
+            accent:NSColor(accent),reducedMotion:reduceMotion || preferences.settings.effectiveEffects == .minimal,
+            onSelect:{ flags,preserve in model.selectItem(item.url,modifiers:flags,preserveGroup:preserve) },onSelectAll:{ model.selectAll() },onDeselect:{ model.selectedItem=nil;model.renameTarget=nil },
             onOpen:{ if item.acceptsChildren { model.enter(item) } else { NSWorkspace.shared.open(item.url) } },
             onPreview:{ previewURL=item.url },onRenameStarted:{ model.renameTarget=nil },onRename:{ name in
-                if let folder=model.folder { model.rename(item.url,folder:folder,to:name,tab:false) }
-            },onNewFolder:{ model.createFolder() },onNewFile:{ presentNewFile($0) },onTemplate:{ chooseFileTemplate() })
-        .frame(height:model.configuration.list ? 34 : 106)
+                if let folder { model.rename(item.url,folder:folder,to:name,tab:false,components:path) }
+            },onInteraction:{ active in model.interaction(item.url,active:active) },onTrash:{
+                if model.selection.contains(item.url) { model.trashSelection() }
+            },onNewFolder:{ model.createFolder() },onNewFile:{ presentNewFile($0) },onTemplate:{ chooseFileTemplate() },onCommand:performCommand,onContextCommand:{ action,targets in
+                guard model.folder?.id==folder?.id,model.pathComponents==path,model.selectContextTargets(targets) else {model.notice="文件位置已变化，请重新点选后操作。";return}
+                performCommand(action)
+            },makeOpenWithMenu:{ urls in
+                let targets=Set(urls.map(\.standardizedFileURL)),entries=model.items.filter{targets.contains($0.url.standardizedFileURL)}
+                guard entries.count==targets.count,entries.allSatisfy({!$0.acceptsChildren}) else {return nil}
+                return DesktopOpenWithMenu(documents:urls,parentWindow:hostingWindow.window,failure:{model.notice=$0})
+            })
+        .frame(height:model.configuration.list ? 28 : 88)
         .modifier(DesktopBoxFolderDropTarget(model:model,item:item,onTarget:{ active in
             if active { childDropTarget=item.url }
             else if childDropTarget == item.url { childDropTarget=nil }

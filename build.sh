@@ -3,6 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 ROOT="$PWD"
 python3 Scripts/check_licenses.py
+python3 Scripts/publication_guard.py
 BUILD="${WINDOW_NEST_BUILD_DIR:-$ROOT/../../work/build}"
 APP="${WINDOW_NEST_APP_PATH:-$ROOT/窗匣.app}"
 ARCHS="${WINDOW_NEST_ARCHS:-arm64 x86_64}"
@@ -21,13 +22,22 @@ for ARCH in $ARCHS; do
 done
 if [[ "$ENGINE_READY" != true ]]; then bash "$ROOT/build-cardinal.sh"; fi
 mkdir -p "$APP/Contents/Helpers"
-rm -rf -- "$APP/Contents/Resources/Licenses"
+rm -rf -- "$APP/Contents/Resources/Licenses" "$APP/Contents/Resources/FileTypeIcons" "$APP/Contents/Resources/NewFileTemplates"
 mkdir -p "$APP/Contents/Resources/Licenses"
 cp "$ROOT/Engine/WindowNestCardinal" "$APP/Contents/Helpers/WindowNestCardinal"
 cp "$ROOT/Vendor/Cardinal/LICENSE" "$APP/Contents/Resources/Licenses/Cardinal-MIT.txt"
-ditto "$ROOT/Resources/FileTypeIcons" "$APP/Contents/Resources/FileTypeIcons"
-ditto "$ROOT/Resources/NewFileTemplates" "$APP/Contents/Resources/NewFileTemplates"
-if [[ -d "$ROOT/Licenses" ]]; then ditto "$ROOT/Licenses" "$APP/Contents/Resources/Licenses"; fi
+python3 - "$APP" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0,'Scripts')
+from publication_guard import source_files
+destination=Path(sys.argv[1])/'Contents/Resources'
+for name,data in source_files().items():
+    if name.startswith('Licenses/'): relative=name
+    elif name.startswith(('Resources/FileTypeIcons/','Resources/NewFileTemplates/')): relative=name.removeprefix('Resources/')
+    else: continue
+    target=destination/relative;target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(data)
+PY
 SIGN_IDENTITY="${WINDOW_NEST_SIGN_IDENTITY:--}"
 SIGN_ARGS=(--force --options runtime --sign "$SIGN_IDENTITY")
 if [[ "$SIGN_IDENTITY" != - ]]; then SIGN_ARGS+=(--timestamp); fi
@@ -51,4 +61,5 @@ xcrun swift -module-cache-path "$BUILD/module-cache" Resources/MakeIcon.swift "$
 cp "$BUILD/WindowNest.icns" "$APP/Contents/Resources/AppIcon.icns"
 codesign "${SIGN_ARGS[@]}" --identifier local.windownest.app "$APP"
 codesign --verify --deep --strict "$APP"
+python3 Scripts/publication_guard.py --app "$APP"
 printf 'Built: %s\n' "$APP"

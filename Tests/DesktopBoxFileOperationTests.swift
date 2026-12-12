@@ -54,6 +54,30 @@ import Foundation
         let leftovers=try fm.contentsOfDirectory(atPath:target.path)
         precondition(!leftovers.contains(where:{$0.hasPrefix(".windownest-new-")}),"Failed creates must remove temporary files")
         precondition(!fm.fileExists(atPath:root.appendingPathComponent("outside.txt").path))
+        let recycleBin=root.appendingPathComponent("FakeTrash",isDirectory:true)
+        try fm.createDirectory(at:recycleBin,withIntermediateDirectories:true)
+        func recycle(_ url:URL)throws { try fm.moveItem(at:url,to:recycleBin.appendingPathComponent(url.lastPathComponent)) }
+        try DesktopBoxFileOperations.trash(renamedLink,in:target,recycle:recycle)
+        precondition(!DesktopBoxFileOperations.exists(renamedLink) && DesktopBoxFileOperations.exists(recycleBin.appendingPathComponent(renamedLink.lastPathComponent)))
+        precondition(fm.fileExists(atPath:renamed.path),"Trashing a link must not trash its target")
+        mustFail { try DesktopBoxFileOperations.trash(renamed,in:source,recycle:recycle) }
+        mustFail { try DesktopBoxFileOperations.trash(target,in:target,recycle:recycle) }
+        mustFail { try DesktopBoxFileOperations.trash(renamed,in:target,recycle:{ _ in throw CocoaError(.fileWriteNoPermission) }) }
+        precondition(fm.fileExists(atPath:renamed.path),"Recycle errors must never fall back to permanent deletion")
+        try DesktopBoxFileOperations.trash(renamedFolder,in:target,recycle:recycle)
+        precondition(fm.fileExists(atPath:recycleBin.appendingPathComponent("RenamedFolder/Child.txt").path))
+        let copySource=source.appendingPathComponent("Copy.txt");try write(copySource,"copy must preserve its source")
+        let copied=try DesktopBoxFileOperations.copy(copySource,into:target)
+        let copiedTwice=try DesktopBoxFileOperations.copy(copySource,into:target)
+        precondition(copied.lastPathComponent=="Copy.txt" && copiedTwice.lastPathComponent=="Copy 2.txt" && fm.fileExists(atPath:copySource.path))
+        let originalBytes=try Data(contentsOf:copySource),copiedBytes=try Data(contentsOf:copied);precondition(originalBytes==copiedBytes)
+        mustFail { _=try DesktopBoxFileOperations.copy(source,into:source) }
+        let copyChild=source.appendingPathComponent("Child",isDirectory:true);try fm.createDirectory(at:copyChild,withIntermediateDirectories:true)
+        mustFail { _=try DesktopBoxFileOperations.copy(source,into:copyChild) }
+        let copyLink=source.appendingPathComponent("CopyLink");try fm.createSymbolicLink(at:copyLink,withDestinationURL:copySource)
+        let newLink=try DesktopBoxFileOperations.copy(copyLink,into:target)
+        let linkValues=try newLink.resourceValues(forKeys:[.isSymbolicLinkKey]);precondition(linkValues.isSymbolicLink==true)
+        print("Passed copy preservation, duplicate collision names, recursive-copy rejection and symlink copying")
         print("Passed move, source removal, collisions, folder contents, rename validation, containment and symlink safety checks")
     }
 }
