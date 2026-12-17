@@ -12,8 +12,8 @@ private struct LibraryCapsuleStyle: ButtonStyle {
             .frame(minHeight: 32))
             .clipShape(Capsule()).contentShape(Capsule())
             .opacity(enabled ? (configuration.isPressed ? 0.82 : 1) : 0.45)
-            .scaleEffect(configuration.isPressed && !reduceMotion && preferences.settings.effectiveEffects != .minimal ? 0.97 : 1)
-            .animation(WorkspaceMotion.press(reduceMotion || preferences.settings.effectiveEffects == .minimal), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed && !reduceMotion && preferences.settings.motionEffects != .minimal ? 0.97 : 1)
+            .animation(WorkspaceMotion.press(reduceMotion || preferences.settings.motionEffects == .minimal, down: configuration.isPressed), value: configuration.isPressed)
     }
     @ViewBuilder private func surface<Label: View>(_ label: Label) -> some View {
         if prominent {
@@ -64,8 +64,8 @@ private struct LibraryIconPressStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.opacity(configuration.isPressed ? 0.85 : 1)
-            .scaleEffect(configuration.isPressed && !reduceMotion && preferences.settings.effectiveEffects != .minimal ? 0.97 : 1)
-            .animation(WorkspaceMotion.press(reduceMotion || preferences.settings.effectiveEffects == .minimal), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed && !reduceMotion && preferences.settings.motionEffects != .minimal ? 0.97 : 1)
+            .animation(WorkspaceMotion.press(reduceMotion || preferences.settings.motionEffects == .minimal, down: configuration.isPressed), value: configuration.isPressed)
     }
 }
 

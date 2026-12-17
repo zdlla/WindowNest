@@ -11,7 +11,6 @@ struct FileSearchPage: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var files: FileSearchStore
     @ObservedObject var workspace: WindowStore
-    @Namespace private var filterHighlight
     @FocusState private var searchFocused: Bool
     @FocusState private var resultsFocused: Bool
     @FilePageState private var help = false
@@ -92,20 +91,22 @@ struct FileSearchPage: View {
     }
     private var filters: some View {
         HStack(spacing: 7) {
-            ForEach(FileSearchKind.allCases) { kind in
-                Button { files.kind = kind } label: {
-                    Label(kind.rawValue, systemImage: kind.symbol)
-                        .font(.system(size: 12, weight: .medium)).padding(.horizontal, 12).frame(height: 32)
-                        .foregroundStyle(files.kind == kind ? accent : WorkspaceStyle.secondary)
-                        .contentShape(Capsule())
-                }.buttonStyle(NativePressStyle()).workspaceTab(files.kind == kind, in: filterHighlight)
-                    .accessibilityLabel("筛选\(kind.rawValue)")
-            }
+            HStack(spacing: 7) {
+                ForEach(FileSearchKind.allCases) { kind in
+                    LiquidTab(id: kind, selected: files.kind == kind, action: { files.kind = kind }) {
+                        Label(kind.rawValue, systemImage: kind.symbol)
+                            .font(.system(size: 12, weight: .medium)).padding(.horizontal, 12).frame(height: 32)
+                            .foregroundStyle(files.kind == kind ? accent : WorkspaceStyle.secondary)
+                            .contentShape(Capsule())
+                    }
+                        .accessibilityLabel("筛选\(kind.rawValue)")
+                }
+            }.liquidTabStrip()
             Spacer(minLength: 2)
             if files.ready && files.hasSearch && !files.searching {
                 Text("\(files.total.formatted()) 个结果").font(.system(size: 11)).foregroundStyle(WorkspaceStyle.secondary)
             }
-        }.workspaceTabMotion(files.kind).padding(.horizontal, WorkspaceStyle.gutter).padding(.top, 15).padding(.bottom, 17)
+        }.padding(.horizontal, WorkspaceStyle.gutter).padding(.top, 15).padding(.bottom, 17)
     }
     @ViewBuilder private var content: some View {
         if !files.ready && files.failure == nil {

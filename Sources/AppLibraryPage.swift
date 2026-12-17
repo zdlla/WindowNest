@@ -13,13 +13,14 @@ struct AppLibraryPage: View {
     @ObservedObject var store: WindowStore
     @ObservedObject var library: AppLibraryStore
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var colorScheme
     @EnvironmentObject private var preferences: AppearanceStore
     @StateObject private var presentation = FolderPresentation()
     @FocusState private var searchFocused: Bool
 
     private var expanded: Bool { presentation.scope != nil }
-    private var motion: FolderMotionPlan { FolderMotionPlan(reduced: reducedMotion, effects: preferences.settings.effectiveEffects) }
+    private var motion: FolderMotionPlan { FolderMotionPlan(reduced: reducedMotion || preferences.settings.compatibilityMode, effects: preferences.settings.motionEffects) }
     private var folders: [AppFolder] {
         library.library.categories.map { category in
             let scope = LibraryScope.category(category.id)
@@ -32,22 +33,37 @@ struct AppLibraryPage: View {
             ZStack {
                 background
                 canvas(width: geometry.size.width)
-                    .blur(radius: presentation.visible && !motion.simple ? (preferences.settings.effectiveEffects == .clearGlass ? 3 : preferences.settings.effectiveEffects.usesGlass ? 10 : 5) : 0)
+                    .blur(radius: presentation.visible && !motion.simple && !preferences.settings.compatibilityMode && !reduceTransparency ? (preferences.settings.effectiveEffects == .clearGlass ? 3 : preferences.settings.effectiveEffects.usesGlass ? 10 : 5) : 0)
                     .animation(.easeInOut(duration: motion.simple ? 0.12 : 0.28), value: presentation.visible)
                     .allowsHitTesting(!expanded).accessibilityHidden(expanded)
+            }.overlayPreferenceValue(FolderOrigins.self) { anchors in
                 if let scope = presentation.scope {
-                    Color.black.opacity(presentation.visible ? (colorScheme == .dark ? 0.24 : 0.12) : 0).ignoresSafeArea()
-                        .animation(.easeInOut(duration: motion.simple ? 0.12 : 0.28), value: presentation.visible)
-                        .contentShape(Rectangle()).onTapGesture { closeFolder() }
-                    ExpandedFolderPanel(library: library, scope: scope, visible: presentation.visible,
-                        motion: motion, close: closeFolder)
-                        .frame(width: min(720, geometry.size.width - 70), height: min(560, geometry.size.height - 50))
-                        .scaleEffect(presentation.visible ? 1 : motion.panelScale)
-                        .opacity(presentation.visible ? 1 : 0)
-                        .animation(motion.simple ? .easeOut(duration: 0.12) : .spring(response: 0.36, dampingFraction: 1)
-                            .delay(presentation.visible ? 0 : 0.10), value: presentation.visible)
-                        .allowsHitTesting(presentation.visible)
-                        .id(scope).zIndex(2)
+                    GeometryReader { proxy in
+                        let size = proxy.size
+                        let width = min(720, size.width - 70)
+                        let height = min(560, size.height - 50)
+                        let origin = anchors[scope].map { proxy[$0] }
+                            .flatMap { CGRect(origin: .zero, size: size).contains(CGPoint(x: $0.midX, y: $0.midY)) ? $0 : nil }
+                        let moving = !presentation.visible && !motion.simple
+                        ZStack {
+                            Color.black.opacity(presentation.visible ? (colorScheme == .dark ? 0.20 : 0.09) : 0)
+                                .animation(.easeInOut(duration: motion.simple ? 0.12 : 0.22), value: presentation.visible)
+                                .contentShape(Rectangle()).onTapGesture { closeFolder() }
+                            ExpandedFolderPanel(library: library, scope: scope, visible: presentation.visible,
+                                motion: motion, close: closeFolder)
+                                .frame(width: width, height: height)
+                                .scaleEffect(x: moving ? origin.map { $0.width / width } ?? motion.panelScale : 1,
+                                             y: moving ? origin.map { $0.height / height } ?? motion.panelScale : 1)
+                                .offset(x: moving ? origin.map { $0.midX - size.width / 2 } ?? 0 : 0,
+                                        y: moving ? origin.map { $0.midY - size.height / 2 } ?? 0 : 0)
+                                .animation(presentation.visible ? .smooth(duration: 0.32) : .easeInOut(duration: 0.24), value: presentation.visible)
+                                .opacity(presentation.visible ? 1 : 0)
+                                .animation(motion.simple ? .easeOut(duration: 0.12) : presentation.visible
+                                    ? .easeOut(duration: 0.09) : .easeIn(duration: 0.09).delay(0.15), value: presentation.visible)
+                                .allowsHitTesting(presentation.visible)
+                                .id(scope)
+                        }
+                    }
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -102,7 +118,7 @@ struct AppLibraryPage: View {
                             Button { library.query = ""; searchFocused = true } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(WorkspaceStyle.secondary) }
                                 .buttonStyle(.plain).accessibilityLabel("清除应用搜索")
                         } else { Text("⌘F").font(.system(size: 11)).foregroundStyle(WorkspaceStyle.secondary) }
-                    }.font(.system(size: 13)).padding(.horizontal, 14).frame(width: 292, height: 40)
+                    }.font(.system(size: 13)).padding(.horizontal, 14).frame(width: 292, height: 36)
                         .workspaceSearchSurface(focused: searchFocused)
                 }
                 if library.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

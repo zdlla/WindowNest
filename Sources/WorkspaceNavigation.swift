@@ -46,26 +46,40 @@ private class LiquidControlButton: NSButton {
     }
 }
 @MainActor
-private final class PageNavigationButton: LiquidControlButton {}
+private final class PageNavigationButton: LiquidControlButton {
+    weak var switcher: PageSwitcher?
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func mouseDown(with event: NSEvent) {
+        guard isEnabled, let switcher else { return }
+        switcher.beginScrub(index: tag, at: switcher.convert(event.locationInWindow, from: nil))
+    }
+    override func mouseDragged(with event: NSEvent) {
+        guard let switcher else { return }
+        switcher.dragScrub(to: switcher.convert(event.locationInWindow, from: nil))
+    }
+    override func mouseUp(with event: NSEvent) {
+        guard let switcher else { return }
+        switcher.endScrub(at: switcher.convert(event.locationInWindow, from: nil))
+    }
+}
 
-/// One fixed surface and one moving highlight. AppKit does not run a second
-/// segmented-control animation or refract the moving pages through the highlight.
 @MainActor
 final class PageSwitcher: NSView {
     static let size = NSSize(width: 304, height: 36)
     var accent: NSColor? { didSet { updateColors() } }
-    var minimalEffects = false
+    var minimalEffects = false { didSet { needsLayout = true } }
     var liquidFeedbackEnabled = false {
         didSet {
-            for button in buttons { (button as? LiquidControlButton)?.liquidFeedbackEnabled = liquidFeedbackEnabled }
-            configureGlass()
+            updateButtonHover()
+            updateColors()
         }
     }
-    var clearGlassEnabled = false { didSet { configureGlass() } }
+    var clearGlassEnabled = false { didSet { updateColors() } }
     private let chrome = NSView()
-    private var glassHost: NSView?
-    private var showingGlass = false
+    private let raised = RaisedPageLens(frame: .zero)
+    private var scrub: PageScrub?
     private let highlight = CALayer()
+    private let reflection = CAGradientLayer()
     private var buttons: [NSButton] = []
     private(set) var selectedMode: WorkspaceMode
     private(set) var pagePosition: CGFloat
@@ -78,17 +92,26 @@ final class PageSwitcher: NSView {
         wantsLayer = true
         layer?.cornerRadius = 18
         layer?.borderWidth = 0.5
-        layer?.masksToBounds = true
+        clipsToBounds = false
+        layer?.masksToBounds = false
         chrome.wantsLayer = true
         chrome.layer?.cornerRadius = 18
         chrome.layer?.masksToBounds = true
         chrome.frame = bounds
         addSubview(chrome)
+        addSubview(raised)
+        raised.onRimChange = { [weak self] rim in
+            self?.clipButtonInk(at: rim)
+        }
         chrome.layer?.addSublayer(highlight)
-        highlight.cornerRadius = 14
+        highlight.masksToBounds = true
+        reflection.colors = [0.0, 0.32, 0.0].map { NSColor.white.withAlphaComponent($0).cgColor }
+        reflection.opacity = 0
+        highlight.addSublayer(reflection)
         highlight.actions = ["position": NSNull(), "bounds": NSNull(), "backgroundColor": NSNull()]
         for (index, mode) in WorkspaceMode.allCases.enumerated() {
             let button = PageNavigationButton(title: mode.title, target: self, action: #selector(selectPage(_:)))
+            button.switcher = self
             button.tag = index
             button.isBordered = false
             button.font = .systemFont(ofSize: 13, weight: .medium)
@@ -107,34 +130,21 @@ final class PageSwitcher: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
     override var intrinsicContentSize: NSSize { Self.size }
     override var allowsVibrancy: Bool { false }
-    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); updateColors() }
-    private func configureGlass() {
-        let enabled = (liquidFeedbackEnabled || clearGlassEnabled) && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-            && !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        if #available(macOS 26, *), enabled == showingGlass, let glass = glassHost as? NSGlassEffectView {
-            glass.style = clearGlassEnabled ? .clear : .regular
-        }
-        if #available(macOS 26, *), enabled != showingGlass {
-            chrome.removeFromSuperview()
-            if let old = glassHost as? NSGlassEffectView { old.contentView = nil; old.removeFromSuperview() }
-            glassHost = nil
-            if enabled {
-                let glass = NSGlassEffectView(frame: bounds)
-                glass.style = clearGlassEnabled ? .clear : .regular; glass.cornerRadius = 18
-                // Keep the container on the macOS 26 API surface. Individual
-                // buttons retain glass bezels and our existing hover feedback.
-                // Keep the navigation's existing geometry and hit targets inside the glass.
-                glass.contentView = chrome
-                addSubview(glass); glassHost = glass
-            } else { addSubview(chrome) }
-            showingGlass = enabled
-        }
-        layout(); updateColors()
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); updateColors(); needsLayout = true }
+    // Use a solid, adaptive toolbar base. System glass in an NSToolbar can
+    // composite over sibling views and blur the entire button row.
+    private var titleInk: NSColor {
+        effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(srgbRed: 0.96, green: 0.96, blue: 0.97, alpha: 1)
+            : NSColor(srgbRed: 0.13, green: 0.13, blue: 0.15, alpha: 1)
     }
     private func updateColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             // Opaque semantic colors keep moving content from changing the control's outline.
-            layer?.backgroundColor = WorkspaceColors.chrome.withAlphaComponent(showingGlass ? 0.45 : 1).cgColor
+            layer?.backgroundColor = (clearGlassEnabled ? WorkspaceColors.surface : WorkspaceColors.chrome).cgColor
+            for button in buttons {
+                button.contentTintColor = titleInk
+            }
             layer?.borderWidth = 0.5
             layer?.borderColor = NSColor.separatorColor.cgColor
             highlight.backgroundColor = accent?.withAlphaComponent(0.19).cgColor ?? NSColor.quaternaryLabelColor.cgColor
@@ -142,15 +152,95 @@ final class PageSwitcher: NSView {
     }
     override func layout() {
         super.layout()
-        glassHost?.frame = bounds
+        raised.frame = bounds
         chrome.frame = bounds
         let slot = (bounds.width - 8) / CGFloat(WorkspaceMode.allCases.count)
         for (index, button) in buttons.enumerated() {
             button.frame = NSRect(x: 4 + CGFloat(index) * slot, y: 4, width: slot, height: bounds.height - 8)
         }
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        updateHighlightGeometry()
+        raised.configure(width: slot, height: bounds.height - 8, dark: effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
+        if scrub == nil { updateHighlightGeometry() }
         CATransaction.commit()
+    }
+    private var motionAllowed: Bool {
+        !minimalEffects && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
+    private var liftAllowed: Bool {
+        motionAllowed && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency &&
+            !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    }
+    private func updateButtonHover() {
+        for button in buttons {
+            (button as? LiquidControlButton)?.liquidFeedbackEnabled = liquidFeedbackEnabled && scrub == nil
+        }
+    }
+    private func clipButtonInk(at rim: LensRim?) {
+        for button in buttons {
+            guard let layer = button.layer else { continue }
+            guard let rim, rim.frame.intersects(button.frame) else {
+                layer.mask = nil
+                continue
+            }
+            let mask = (layer.mask as? CAShapeLayer) ?? CAShapeLayer()
+            mask.frame = button.bounds
+            mask.fillRule = .evenOdd
+            mask.path = rim.keepingOriginal(in: button.bounds, offset: button.frame.origin)
+            if layer.mask !== mask { layer.mask = mask }
+        }
+    }
+
+    private func drawTitleInk(in context: CGContext) {
+        // Cached toolbar views can contain pale template ink intended for
+        // system compositing. Draw only the title at the actual backing scale.
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            for button in buttons {
+                let title = button.title as NSString
+                let attributes: [NSAttributedString.Key: Any] = [
+                    .font: button.font ?? NSFont.systemFont(ofSize: 13, weight: .medium),
+                    .foregroundColor: titleInk
+                ]
+                let size = title.size(withAttributes: attributes)
+                title.draw(at: CGPoint(x: button.frame.midX - size.width / 2,
+                                       y: button.frame.midY - size.height / 2), withAttributes: attributes)
+            }
+        }
+    }
+
+    func beginScrub(index: Int, at point: CGPoint) {
+        guard buttons.indices.contains(index) else { return }
+        let next = PageScrub(index: index, x: point.x, width: bounds.width, count: buttons.count)
+        scrub = next
+        updateButtonHover()
+        if liftAllowed {
+            raised.prepare(bounds) { drawTitleInk(in: $0) }
+        }
+        raised.lift(from: highlight, to: highlightCenter(at: next.start), liftAllowed: liftAllowed)
+    }
+    func dragScrub(to point: CGPoint) {
+        guard let scrub else { return }
+        raised.follow(highlightCenter(at: scrub.position(at: point.x)), highlight: highlight)
+    }
+
+    func endScrub(at point: CGPoint) {
+        guard let scrub else { return }
+        if let index = scrub.destination(at: point, in: bounds), let mode = WorkspaceMode(rawValue: index) {
+            onSelect?(mode)
+        }
+        finishScrub()
+    }
+    @discardableResult func cancelScrub() -> Bool {
+        guard scrub != nil else { return false }
+        finishScrub()
+        return true
+    }
+    private func finishScrub() {
+        scrub = nil
+        updateButtonHover()
+        raised.settle(into: highlight, liftAllowed: liftAllowed) { updateHighlightGeometry() }
     }
     private func highlightCenter(at position: CGFloat) -> CGPoint {
         let slot = (bounds.width - 8) / CGFloat(WorkspaceMode.allCases.count)
@@ -158,15 +248,27 @@ final class PageSwitcher: NSView {
     }
     private func updateHighlightGeometry() {
         let slot = (bounds.width - 8) / CGFloat(WorkspaceMode.allCases.count)
-        let stretch: CGFloat = (minimalEffects || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) ? 0 : 6 * abs(sin(.pi * pagePosition))
-        highlight.bounds = NSRect(x: 0, y: 0, width: slot + stretch, height: bounds.height - 8)
+        let system = NSWorkspace.shared
+        let lens = PageLens(position: pagePosition, simple: minimalEffects || system.accessibilityDisplayShouldReduceMotion)
+        let height = bounds.height - 8 - lens.stretch * 0.16
+        highlight.bounds = NSRect(x: 0, y: 0, width: slot + lens.stretch, height: height)
+        highlight.cornerRadius = height / 2
         highlight.position = highlightCenter(at: pagePosition)
+        reflection.frame = highlight.bounds
+        reflection.opacity = system.accessibilityDisplayShouldIncreaseContrast || system.accessibilityDisplayShouldReduceTransparency
+            ? 0 : Float(lens.intensity)
+        reflection.startPoint = CGPoint(x: lens.center - 0.44, y: 0.18)
+        reflection.endPoint = CGPoint(x: lens.center + 0.44, y: 0.82)
     }
     /// The pager supplies the actual position on every frame, including spring settling.
     func move(to position: CGFloat) {
         let position = min(CGFloat(WorkspaceMode.allCases.count - 1), max(0, position))
         guard pagePosition != position else { return }
         pagePosition = position
+        guard scrub == nil else { return }
+        raised.stopSampling()
+        raised.body.removeAllAnimations()
+        highlight.removeAnimation(forKey: "position")
         CATransaction.begin(); CATransaction.setDisableActions(true)
         updateHighlightGeometry()
         CATransaction.commit()
@@ -290,6 +392,7 @@ final class CapsuleSearchField: NSControl, NSTextFieldDelegate {
 @MainActor
 final class WorkspaceToolbarActions: NSView {
     static let size = NSSize(width: 284, height: 36)
+    let pageSearch: NSButton
     let searchField = CapsuleSearchField(frame: NSRect(x: 0, y: 2, width: 198, height: 32))
     private let refresh: NSButton
     private let add: NSButton
@@ -298,12 +401,12 @@ final class WorkspaceToolbarActions: NSView {
     private let settingsButton: NSButton
     var liquidFeedbackEnabled = false {
         didSet {
-            for button in [refresh, add, category, settingsButton] {
+            for button in [refresh, add, category, settingsButton, pageSearch] {
                 (button as? LiquidControlButton)?.liquidFeedbackEnabled = liquidFeedbackEnabled
             }
         }
     }
-    var accent: NSColor? { didSet { searchField.accent = accent; for button in [refresh, add, category, settingsButton] { button.contentTintColor = accent } } }
+    var accent: NSColor? { didSet { searchField.accent = accent; for button in [refresh, add, category, settingsButton, pageSearch] { button.contentTintColor = accent } } }
 
     init(target: AnyObject, search: Selector, refresh: Selector, add: Selector, category: Selector, settings: Selector? = nil) {
         func button(_ symbol: String, _ label: String, _ action: Selector, x: CGFloat) -> NSButton {
@@ -319,14 +422,15 @@ final class WorkspaceToolbarActions: NSView {
             return button
         }
         self.refresh = button("arrow.clockwise", "刷新窗口（⌘R）", refresh, x: 248)
+        pageSearch = button("magnifyingglass", "搜索（⌘F）", search, x: 128)
         self.add = button("plus", "添加应用（⌘O）", add, x: 168)
-        self.category = button("folder.badge.plus", "新建文件夹（⇧⌘N）", category, x: 248)
+        self.category = button("folder.badge.plus", "新建分类（⇧⌘N）", category, x: 248)
         self.settingsButton = button("gearshape", "设置（⌘,）", settings ?? category, x: 208)
         super.init(frame: NSRect(origin: .zero, size: Self.size))
         searchField.placeholderString = "搜索窗口或文件夹"
         searchField.setAccessibilityLabel("搜索窗口或文件夹")
         searchField.target = target; searchField.action = search
-        for child in [searchField, self.refresh, self.add, self.category, settingsButton] { addSubview(child) }
+        for child in [searchField, self.refresh, self.add, self.category, settingsButton, pageSearch] { addSubview(child) }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
     override var intrinsicContentSize: NSSize { Self.size }
@@ -344,6 +448,11 @@ final class WorkspaceToolbarActions: NSView {
         let windowAlpha = max(0, 1 - p * 3)
         let appAlpha = max(0, 1 - abs(1 - p) * 3)
         let fileAlpha = max(0, 1 - abs(2 - p) * 3)
+        pageSearch.isHidden = p <= 0.66
+        pageSearch.alphaValue = min(1, max(0, p * 3 - 2))
+        let hint = p < 1.5 ? "搜索应用（⌘F）" : p < 2.5 ? "全局文件查找（⌘F）" : "搜索日程（⌘F）"
+        pageSearch.toolTip = hint
+        pageSearch.setAccessibilityLabel(hint)
         refresh.isHidden = max(windowAlpha, fileAlpha) == 0
         refresh.alphaValue = max(windowAlpha, fileAlpha)
         let refreshTitle = p > 1.5 ? "刷新当前文件夹（⌘R）" : "刷新窗口（⌘R）"

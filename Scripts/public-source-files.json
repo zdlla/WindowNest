@@ -1,6 +1,7 @@
 {
   "version": 1,
   "files": [
+    ".codex/environments/environment.toml",
     ".gitignore",
     "CARDINAL-INTEGRATION.md",
     "CardinalBridge/Cargo.lock",
@@ -16,6 +17,7 @@
     "Licenses/DEPENDENCIES.json",
     "Licenses/LRUCache-MIT.txt",
     "Licenses/Lucide-ISC-MIT.txt",
+    "Licenses/Paper-CC0-1.0.txt",
     "Licenses/Rust/aho-corasick-1.1.5/COPYING",
     "Licenses/Rust/aho-corasick-1.1.5/LICENSE-MIT",
     "Licenses/Rust/aho-corasick-1.1.5/UNLICENSE",
@@ -288,7 +290,9 @@
     "Resources/NewFileTemplates/blank.docx",
     "Resources/NewFileTemplates/blank.pptx",
     "Resources/NewFileTemplates/blank.xlsx",
+    "Resources/PaperFlick.wav",
     "Resources/RenderFileIcons.swift",
+    "Resources/WindowNest.entitlements",
     "Resources/install-update.sh",
     "SECURITY.md",
     "Scripts/check_licenses.py",
@@ -298,6 +302,11 @@
     "Scripts/publication_guard.py",
     "Scripts/render_file_icons.swift",
     "Scripts/sign_update.swift",
+    "Sources/AgendaCalendar.swift",
+    "Sources/AgendaPaper.swift",
+    "Sources/AgendaParser.swift",
+    "Sources/AgendaStore.swift",
+    "Sources/AgendaView.swift",
     "Sources/AppLibrary.swift",
     "Sources/AppLibraryPage.swift",
     "Sources/AppLibraryStore.swift",
@@ -334,6 +343,7 @@
     "Sources/InteractionMotion.swift",
     "Sources/LibraryControls.swift",
     "Sources/LiquidControlFeedback.swift",
+    "Sources/LiquidTabs.swift",
     "Sources/LoginItemController.swift",
     "Sources/NativeInteractionFeedback.swift",
     "Sources/NativeWindowFocus.swift",
@@ -373,6 +383,7 @@
     "Sources/WorkspaceState.swift",
     "Sources/WorkspaceStyle.swift",
     "Sources/main.swift",
+    "Tests/Agenda/main.swift",
     "Tests/DesktopBoxClickFeedbackTests.swift",
     "Tests/DesktopBoxCommandTests.swift",
     "Tests/DesktopBoxFileOperationTests.swift",
@@ -543,6 +554,8 @@
     "Vendor/Lucide/folder.svg",
     "build-cardinal.sh",
     "build.sh",
+    "script/build_and_run.sh",
+    "test-agenda.sh",
     "test-availability.sh",
     "test-desktop-box.sh",
     "test-focus.sh",
@@ -555,13 +568,7 @@
     "test-stability.sh",
     "test-top-overview.sh",
     "test-window-controls.sh",
-    "test.sh",
-    "Sources/AgendaStore.swift",
-    "Sources/AgendaView.swift",
-    "script/build_and_run.sh",
-    "Tests/Agenda/main.swift",
-    "test-agenda.sh",
-    ".codex/environments/environment.toml"
+    "test.sh"
   ],
   "resourceSHA256": {
     "Resources/FileTypeIcons/7z.png": "a892b98cadbd70db61ba82fd5c9bbb29ce03818c42fe70114df22e935e09de0d",
@@ -607,6 +614,7 @@
     "Resources/FileTypeIcons/zip.png": "a892b98cadbd70db61ba82fd5c9bbb29ce03818c42fe70114df22e935e09de0d",
     "Resources/NewFileTemplates/blank.docx": "bb1dc3b1c3bae98079f3302c69b0a2434d1220276a2c7c93c88b7cfb2a32ed17",
     "Resources/NewFileTemplates/blank.pptx": "9d8f20b641b1acb117545925daa4f0d24dcdc3222543dfa71057349a62b3a029",
-    "Resources/NewFileTemplates/blank.xlsx": "df1cea8e51f47cc2afcc76fd1e072e38c0c78a2e467afad72ae08e868d770ff6"
+    "Resources/NewFileTemplates/blank.xlsx": "df1cea8e51f47cc2afcc76fd1e072e38c0c78a2e467afad72ae08e868d770ff6",
+    "Resources/PaperFlick.wav": "8688075c5dde841a2a971634070abd456e99b03464c724557ced5126254f3732"
   }
 }

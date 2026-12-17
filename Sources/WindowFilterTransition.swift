@@ -47,14 +47,15 @@ enum WorkspaceMotion {
     static func exitMilliseconds(_ simple: Bool) -> Int { simple ? 60 : 85 }
     static func filter(visible: Bool, simple: Bool) -> Animation {
         if !visible { return .easeOut(duration: Double(exitMilliseconds(simple)) / 1000) }
-        return simple ? .easeOut(duration: 0.10) : .smooth(duration: 0.20)
+        return simple ? .easeOut(duration: 0.10) : .spring(response: 0.29, dampingFraction: 0.82)
     }
     static func selection(_ simple: Bool) -> Animation {
-        simple ? .easeOut(duration: 0.10) : .smooth(duration: 0.22)
+        simple ? .easeOut(duration: 0.10) : .spring(response: 0.32, dampingFraction: 0.73)
     }
     static func hover(_ simple: Bool) -> Animation { .easeOut(duration: simple ? 0.09 : 0.15) }
-    static func press(_ simple: Bool) -> Animation {
-        simple ? .easeOut(duration: 0.08) : .smooth(duration: 0.16)
+    static func press(_ simple: Bool, down: Bool) -> Animation {
+        if simple { return .easeOut(duration: 0.08) }
+        return down ? .easeOut(duration: 0.085) : .spring(response: 0.26, dampingFraction: 0.62)
     }
 }
 

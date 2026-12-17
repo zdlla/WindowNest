@@ -11,8 +11,10 @@ struct WindowBrowserView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var store: WindowStore
     @StateObject private var appTransition = WindowFilterTransition()
+    @ViewState private var hoveredApp: String?
+    @AppStorage("windowDisplayLayout") private var layout = 0
     private var visibleRecords: [WindowRecord] { store.matchingWindows(app: appTransition.displayedApp) }
-    private var simple: Bool { reduceMotion || preferences.settings.effectiveEffects == .minimal }
+    private var simple: Bool { reduceMotion || preferences.settings.motionEffects == .minimal }
 
     var body: some View {
         // A navigation split registers its sidebar with the window titlebar. When
@@ -85,6 +87,10 @@ struct WindowBrowserView: View {
             if let bundleID { closeAllButton(bundleID: bundleID, appName: title, count: count).padding(.trailing, 4) }
             else { Color.clear.frame(width: 32, height: 28).accessibilityHidden(true) }
         }
+        .onHover { inside in
+            if inside { hoveredApp = bundleID }
+            else if hoveredApp == bundleID { hoveredApp = nil }
+        }
         .workspaceSidebarRow(store.selectedApp == bundleID)
         .workspaceTabMotion(store.selectedApp == bundleID)
     }
@@ -92,22 +98,41 @@ struct WindowBrowserView: View {
     private func closeAllButton(bundleID: String, appName: String, count: Int) -> some View {
         let busy = store.closingApplications.contains(bundleID)
         let targets = store.windows.filter { $0.bundleID == bundleID }
-        return Button { store.closeAllWindows(for: bundleID) } label: {
-            Group {
-                if busy { ProgressView().controlSize(.mini) }
-                else { Image(systemName: "xmark.square").font(.system(size: 14, weight: .medium)) }
-            }.frame(width: 28, height: 28).contentShape(Rectangle())
+        let eligible = targets.filter { $0.controls.minimize }
+        return Menu {
+            Button("最小化全部窗口") {
+                for record in eligible where !record.minimized { store.perform(.minimize, on: record) }
+            }.disabled(!eligible.contains { !$0.minimized })
+            Button("恢复全部最小化窗口") {
+                for record in eligible where record.minimized { store.perform(.minimize, on: record) }
+            }.disabled(!eligible.contains { $0.minimized })
+            Divider()
+            Button("关闭全部 \(count) 个窗口…", role: .destructive) {
+                let alert = NSAlert()
+                alert.messageText = "关闭「\(appName)」的 \(targets.count) 个窗口？"
+                alert.informativeText = "未保存的文档由原应用确认。"
+                alert.addButton(withTitle: "取消")
+                alert.addButton(withTitle: "关闭全部").hasDestructiveAction = true
+                if alert.runModal() == .alertSecondButtonReturn {
+                    guard Set(store.windows.filter { $0.bundleID == bundleID }.map(\.id)) == Set(targets.map(\.id)) else {
+                        store.message = "窗口列表已变化，请重新确认。"; return
+                    }
+                    store.closeAllWindows(for: bundleID)
+                }
+            }.disabled(!targets.contains { $0.controls.close })
+        } label: {
+            Image(systemName: "ellipsis").frame(width: 28, height: 28).contentShape(Rectangle())
         }
-        .buttonStyle(NativePressStyle(scaleLabel: true)).nativeHoverFeedback(in: Circle()).foregroundStyle(WorkspaceStyle.secondary)
-        .disabled(count == 0 || busy || !targets.contains { $0.controls.close } || targets.contains { store.pendingControls.contains($0.id) })
-        .help("关闭 \(appName) 的全部 \(count) 个窗口；未保存的文档由原应用确认")
-        .accessibilityLabel("关闭 \(appName) 的全部窗口")
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .opacity(hoveredApp == bundleID || busy || NSWorkspace.shared.isVoiceOverEnabled ? 1 : 0.01)
+        .disabled(count == 0 || busy || targets.contains { store.pendingControls.contains($0.id) })
+        .help("管理 \(appName) 的窗口").accessibilityLabel("管理 \(appName) 的窗口")
     }
 
     private var header: some View {
         WorkspaceHeading(title: store.selectedApp == nil ? "全部窗口" : (store.selectedApp == "com.apple.finder" ? "访达文件夹" : store.apps.first { $0.id == store.selectedApp }?.name ?? "窗口收纳"),
                          subtitle: "按文件夹、文档或窗口名称，找回正在做的事。")
-            .padding(.horizontal, WorkspaceStyle.gutter).padding(.top, 28).padding(.bottom, 12)
+            .padding(.horizontal, WorkspaceStyle.gutter).padding(.top, WorkspaceStyle.sectionGap).padding(.bottom, 12)
     }
 
     private var onboarding: some View {
@@ -149,6 +174,11 @@ struct WindowBrowserView: View {
                 Text("\(visibleRecords.count) 个窗口").font(.system(size: 18, weight: .semibold))
                 if store.refreshing { ProgressView().controlSize(.mini) }
                 Spacer()
+                Picker("显示方式", selection: $layout) {
+                    Text("网格").tag(0)
+                    Text("紧凑").tag(1)
+                    Text("列表").tag(2)
+                }.labelsHidden().pickerStyle(.segmented).frame(width: 180)
             }.padding(.horizontal, WorkspaceStyle.gutter).padding(.vertical, 16)
             if visibleRecords.isEmpty {
                 VStack(spacing: 14) {
@@ -159,8 +189,9 @@ struct WindowBrowserView: View {
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 235, maximum: 360), spacing: 24)], spacing: 24) {
-                        ForEach(visibleRecords) { record in WindowCard(store: store, previewUpdates: store.previewUpdates, record: record) }
+                    LazyVGrid(columns: layout == 2 ? [GridItem(.flexible())] :
+                        [GridItem(.adaptive(minimum: layout == 1 ? 185 : 235, maximum: 360), spacing: 16)], spacing: 14) {
+                        ForEach(visibleRecords) { record in WindowCard(store: store, previewUpdates: store.previewUpdates, record: record, layout: layout) }
                     }.padding(.horizontal, WorkspaceStyle.gutter).padding(.bottom, 24)
                 }
             }
@@ -176,22 +207,20 @@ struct WindowBrowserView: View {
         VStack(spacing: 0) {
             Divider()
             HStack(spacing: 7) {
-                Circle().fill(store.trusted ? .green : .orange).frame(width: 5, height: 5)
-                Text(store.trusted ? "窗口名称随列表刷新" : "等待辅助功能授权").font(.system(size: 11)).foregroundStyle(WorkspaceStyle.secondary)
-                Spacer()
-                if store.trusted {
-                    if store.previewsEnabled && !store.previewPermissionGranted {
-                        Button("授权缩略图…") { store.requestPreviewPermission() }.buttonStyle(.borderless).font(.system(size: 11))
-                    }
-                    Button { store.togglePreviews() } label: {
-                        Label(store.previewsEnabled ? "关闭缩略图" : "开启缩略图", systemImage: store.previewsEnabled ? "photo.fill" : "photo")
-                    }.buttonStyle(.borderless).font(.system(size: 11)).help(store.previewStatus)
+                if !store.trusted {
+                    Button("前往辅助功能设置…") { store.openAccessibility() }
+                } else if store.compatibilityMode {
+                    Text("兼容模式 · 仅显示应用图标")
+                } else if !store.previewsEnabled {
+                    Button("开启窗口预览") { store.togglePreviews() }
+                } else if !store.previewPermissionGranted {
+                    Text("窗口预览未授权 · 当前仅显示图标")
+                    Button("前往授权…") { store.requestPreviewPermission() }
+                } else {
+                    Text(store.previewStatus.contains("不可用") ? store.previewStatus : "窗口预览已开启")
                 }
-                Menu {
-                    Button("辅助功能设置…") { store.openAccessibility() }
-                    Button("退出窗匣") { NSApp.terminate(nil) }.keyboardShortcut("q")
-                } label: { Image(systemName: "gearshape").font(.system(size: 13)) }.menuStyle(.borderlessButton).fixedSize().help("设置与退出")
-            }.padding(.horizontal, WorkspaceStyle.gutter).padding(.vertical, 12)
+                Spacer()
+            }.buttonStyle(.borderless).font(.callout).foregroundStyle(.secondary).padding(.horizontal, WorkspaceStyle.gutter).padding(.vertical, 10)
             if let status = store.controlStatus {
                 HStack(spacing: 8) {
                     Text(status).font(.system(size: 11)).foregroundStyle(WorkspaceStyle.secondary)
@@ -200,9 +229,7 @@ struct WindowBrowserView: View {
                         .buttonStyle(.borderless).accessibilityLabel("收起窗口操作提示")
                 }.padding(.horizontal, WorkspaceStyle.gutter).padding(.bottom, 8)
             }
-            if store.previewStatus.contains("授权") || store.previewStatus.contains("不可用") {
-                Text(store.previewStatus).font(.system(size: 11)).foregroundStyle(WorkspaceStyle.secondary).padding(.bottom, 8)
-            }
+
         }
     }
 }
@@ -212,38 +239,41 @@ private struct WindowCard: View {
     @ObservedObject var store: WindowStore
     @ObservedObject var previewUpdates: WindowPreviewUpdates
     let record: WindowRecord
+    let layout: Int
     @ViewState private var hovered = false
 
+    @ViewBuilder private var status: some View {
+        if record.minimized || record.hidden {
+            Text(record.minimized ? "已最小化" : "应用已隐藏").font(.caption2).padding(.horizontal, 6).padding(.vertical, 4).workspaceMaterial(in: Capsule())
+        }
+    }
     var body: some View {
         let _ = previewUpdates.revision
         ZStack(alignment: .topLeading) {
           Button { store.focus(record) } label: {
             VStack(alignment: .leading, spacing: 0) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 12).fill(WorkspaceStyle.canvas)
-                    if let image = store.thumbnail(for: record.id) {
-                        Image(nsImage: image).resizable().scaledToFit().nativeIconFeedback(hovered: hovered, role: .preview).padding(8)
-                    } else {
-                        VStack(spacing: 10) {
-                            Image(nsImage: record.icon).resizable().frame(width: 52, height: 52).nativeIconFeedback(hovered: hovered)
-                            Text(record.bundleID == "com.apple.finder" ? "访达文件夹" : record.appName)
-                                .font(.system(size: 11)).foregroundStyle(WorkspaceStyle.secondary)
+                if layout != 2 {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 12).fill(WorkspaceStyle.canvas)
+                        if let image = store.thumbnail(for: record.id) {
+                            Image(nsImage: image).resizable().scaledToFit().nativeIconFeedback(hovered: hovered, role: .preview).padding(8)
+                        } else {
+                            Image(nsImage: record.icon).resizable().frame(width: 42, height: 42).nativeIconFeedback(hovered: hovered)
                         }
+                    }.frame(height: layout == 1 ? 96 : 156)
+                    .overlay(alignment: .topTrailing) { status.padding(10) }
+                }
+                HStack(spacing: 8) {
+                    if layout == 2 { Color.clear.frame(width: 76) }
+                    if layout == 2 || store.thumbnail(for: record.id) != nil {
+                        Image(nsImage: record.icon).resizable().frame(width: 18, height: 18)
                     }
-                    VStack { HStack { Spacer(); if record.minimized || record.hidden {
-                        Text(record.minimized ? "已最小化" : "应用已隐藏").font(.system(size: 9, weight: .medium)).padding(.horizontal, 7).padding(.vertical, 4).workspaceMaterial(in: Capsule())
-                    } }; Spacer() }.padding(12)
-                }.frame(height: 156)
-                VStack(alignment: .leading, spacing: 7) {
-                    Text(store.aliases[record.id] ?? record.label).font(.system(size: 14, weight: .medium)).lineLimit(2).frame(height: 38, alignment: .topLeading)
-                    HStack(spacing: 5) {
-                        Image(nsImage: record.icon).resizable().frame(width: 14, height: 14)
-                        Text(record.appName).font(.system(size: 11)).foregroundStyle(WorkspaceStyle.secondary).lineLimit(1)
-                        Spacer(minLength: 0)
-                        if store.aliases[record.id] != nil { Image(systemName: "pencil").font(.system(size: 9)).foregroundStyle(WorkspaceStyle.secondary) }
-                        Image(systemName: "arrow.up.forward").font(.system(size: 11)).foregroundStyle(hovered ? accent : .secondary)
-                    }
-                }.padding(12)
+                    Text(store.aliases[record.id] ?? record.label).font(.system(size: 13, weight: .medium))
+                        .lineLimit(layout == 0 ? 2 : 1).truncationMode(.middle)
+                    Spacer(minLength: 0)
+                    if layout == 2 { status }
+                    Image(systemName: "arrow.up.forward").font(.caption).foregroundStyle(hovered ? accent : .secondary)
+                }.padding(.horizontal, 12).frame(height: layout == 0 ? 54 : 44)
             }
             .background(WorkspaceStyle.surface, in: RoundedRectangle(cornerRadius: 14))
             .clipShape(RoundedRectangle(cornerRadius: 14))
@@ -255,7 +285,7 @@ private struct WindowCard: View {
             .accessibilityLabel("\(store.aliases[record.id] ?? record.label)，\(record.appName)")
           WindowTrafficLights(store: store, record: record).padding(8)
         }
-            .onAppear { store.requestPreview(record.id, surface: .main, visible: true) }
+            .onChange(of: layout, initial: true) { _, mode in store.requestPreview(record.id, surface: .main, visible: mode != 2) }
             .onDisappear { store.requestPreview(record.id, surface: .main, visible: false) }
             .onHover { hovered = $0 }
             .contextMenu {

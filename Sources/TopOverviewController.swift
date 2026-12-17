@@ -367,7 +367,7 @@ final class TopOverviewController {
             await Task.yield()
             guard let self, self.phaseGeneration == token, !self.closing, self.enabled, self.panel.isVisible else { return }
             if !self.presentation.visible { self.presentation.visible = true }
-            self.fade(to: 1, duration: self.simpleMotion ? 0.12 : 0.22)
+            self.fade(to: 1, duration: self.simpleMotion ? 0.12 : 0.16)
         }
     }
 
@@ -432,7 +432,7 @@ final class TopOverviewController {
     }
 
     private var simpleMotion: Bool {
-        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || preferences.settings.effectiveEffects == .minimal
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || preferences.settings.motionEffects == .minimal
     }
     private func fade(to alpha: CGFloat, duration: TimeInterval) {
         NSAnimationContext.runAnimationGroup { context in

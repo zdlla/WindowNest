@@ -32,7 +32,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
     private var shortcutPreviousApplication: NSRunningApplication?
     private var settingsController: NSWindowController?
     private var pager: WorkspacePager!
-    private lazy var agenda = AgendaController()
+    private lazy var agenda = AgendaController { [preferences = self.preferences!] store in
+        ThemedWorkspace(preferences: preferences, content: AgendaView(store: store))
+    }
     private var agendaStatus: NSStatusItem?
     private var status: NSStatusItem?
     private var toolbar: NSToolbar!
@@ -85,7 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
         windows.sceneBridgingOptions = []
         applications.sceneBridgingOptions = []
         let agendaPage = NSHostingController(rootView: ThemedWorkspace(preferences: preferences,
-            content: AgendaView(store: agenda.store, pin: { [weak self] _ in self?.agenda.showPinned() }, embedded: true)))
+            content: AgendaView(store: agenda.store, openPopover: { [weak self] in self?.showAgenda() }, embedded: true)))
         agendaPage.sceneBridgingOptions = []
         pager = WorkspacePager(windows: windows, applications: applications, files: filePage, agenda: agendaPage, selected: store.mode)
         window.contentViewController = pager
@@ -100,7 +102,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
         files.onOpen = { [weak self] in self?.hide() }
         window.onEscape = { [weak self] in self?.dismissCurrentLayer() }
         makeMenus()
-        if UserDefaults.standard.bool(forKey: "agenda.restore") { agenda.show(activate: false) }
         desktopBoxes.restore(atLaunch:true)
         shortcuts = GlobalShortcutController(preferences: preferences)
         shortcuts?.onTrigger = { [weak self] in
@@ -156,6 +157,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
             return self.handleScroll(event)
         }
         if launchedAtLogin { updateWorkspaceVisibility() } else { show() }
+        if !launchedAtLogin && CommandLine.arguments.contains("--request-reminder-access") {
+            navigate(to: .agenda)
+            Task { @MainActor in
+                fputs("WindowNest reminders: requesting\n", stderr)
+                let granted = await agenda.store.requestReminderAccess()
+                fputs(granted ? "WindowNest reminders: granted\n" : "WindowNest reminders: not granted\n", stderr)
+            }
+        }
     }
 
     private func makeMenus() {
@@ -215,7 +224,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
 
     @objc private func openAgendaPage() { navigate(to: .agenda); show() }
     @objc private func showAgenda() {
-        agenda.show()
+        if let button = agendaStatus?.button { agenda.toggle(from: button) }
     }
 
 
@@ -230,7 +239,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
         let size: NSSize
         if id == navigationID {
             let buttons = PageSwitcher(selected: store.mode)
-            buttons.onSelect = { [weak self] mode in self?.navigate(to: mode) }
+            buttons.onSelect = { [weak self] mode in
+                guard let self else { return }
+                self.cancelInterruptedSwipe()
+                if mode == .windows { self.store.refresh() }
+                self.pager.selectTab(mode)
+            }
             pageButtons = buttons
             content = buttons; size = PageSwitcher.size
             item.label = "切换页面"
@@ -239,6 +253,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
                 refresh: #selector(refresh), add: #selector(addApplications), category: #selector(addCategory), settings: #selector(showSettings))
             actions.searchField.stringValue = store.query
             actions.show(store.mode)
+            actions.pageSearch.target = self
+            actions.pageSearch.action = #selector(search)
             toolbarActions = actions
             content = actions; size = WorkspaceToolbarActions.size
             item.label = "页面操作"
@@ -315,6 +331,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
         pager.finishGesture(commit: false)
     }
     private func dismissCurrentLayer() {
+        if pageButtons?.cancelScrub() == true { return }
         if pager.isBusy { pager.cancelTransition(); return }
         if store.mode == .applications {
             if library.showAddApplications { library.showAddApplications = false }
@@ -338,9 +355,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
         }
         window?.backgroundColor = WorkspaceColors.canvas
         settingsController?.window?.backgroundColor = WorkspaceColors.canvas
-        pager?.minimalEffects = value.effectiveEffects == .minimal
+        pager?.minimalEffects = value.motionEffects == .minimal
         pageButtons?.accent = value.accent == .system ? nil : value.accent.nsColor
-        pageButtons?.minimalEffects = value.effectiveEffects == .minimal
+        pageButtons?.minimalEffects = value.motionEffects == .minimal
         pageButtons?.liquidFeedbackEnabled = value.effectiveEffects.usesGlass
         pageButtons?.clearGlassEnabled = value.effectiveEffects == .clearGlass
         toolbarActions?.accent = value.accent.nsColor
@@ -402,12 +419,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
     @objc func hide() {
         shortcutPreviousApplication = nil
         topOverview?.dismiss(immediate: true)
+        pageButtons?.cancelScrub()
         pager.finishImmediately()
         store.saveCurrentPage()
         window.orderOut(nil)
         store.setVisible(false)
         files.setVisible(false)
-        desktopBoxes.setWorkspaceVisible(false)
+        desktopBoxes.setWorkspaceVisible(false); agenda.store.setVisible(false)
     }
     @objc func refresh() {
         if store.mode == .windows { store.refresh() }
@@ -432,11 +450,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
         store.setPreviewsEnabled(preferences.settings.previewsEnabled)
         shortcuts?.apply()
     }
-    func windowDidMiniaturize(_ notification: Notification) { pager.finishImmediately(); store.setVisible(false); files.setVisible(false);desktopBoxes.setWorkspaceVisible(false) }
+    func windowDidMiniaturize(_ notification: Notification) { pageButtons?.cancelScrub(); pager.finishImmediately(); store.setVisible(false); files.setVisible(false);desktopBoxes.setWorkspaceVisible(false); agenda.store.setVisible(false) }
     private func updateWorkspaceVisibility() {
         guard let window, let store, let files else { return }
         let active = WorkspaceActivityPolicy.allowsWork(visible: window.isVisible, miniaturized: window.isMiniaturized,
             occluded: !window.occlusionState.contains(.visible), suspended: workspaceSuspended)
+        if active && store.mode == .agenda {
+            NotificationCenter.default.post(name: Notification.Name("WindowNest.AgendaVisible"), object: nil)
+        }
+        agenda.store.setVisible(active && store.mode == .agenda)
         store.setVisible(active)
         desktopBoxes.setWorkspaceVisible(active && store.mode == .files)
         files.setVisible(active && store.mode == .files && fileSearchPresented)
@@ -454,7 +476,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
         }
         return .terminateNow
     }
-    func applicationDidResignActive(_ notification: Notification) { cancelInterruptedSwipe() }
+    func applicationDidResignActive(_ notification: Notification) { pageButtons?.cancelScrub(); cancelInterruptedSwipe() }
     func applicationWillTerminate(_ notification: Notification) {
         desktopBoxes.shutdown()
         preferences.flush()

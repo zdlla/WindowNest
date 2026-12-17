@@ -28,15 +28,6 @@ extension EnvironmentValues {
         set {self[WorkspaceCompatibilityKey.self]=newValue}
     }
 }
-private struct WorkspaceAccentKey: EnvironmentKey {
-    static let defaultValue = Color(nsColor: .controlAccentColor)
-}
-extension EnvironmentValues {
-    var workspaceAccent: Color {
-        get { self[WorkspaceAccentKey.self] }
-        set { self[WorkspaceAccentKey.self] = newValue }
-    }
-}
 @MainActor
 final class AppearanceStore: ObservableObject {
     @Published private(set) var settings: AppearanceSettings
@@ -84,10 +75,23 @@ struct ThemedWorkspace<Content: View>: View {
     var body: some View {
         content.environmentObject(preferences).environment(\.workspaceAccent, preferences.settings.accent.color)
             .environment(\.workspaceCompatibility, preferences.settings.compatibilityMode)
+            .environment(\.minimalTabs, preferences.settings.motionEffects == .minimal)
+            .environment(\.agendaAppearance, AgendaAppearance(glass: preferences.settings.effectiveEffects.usesGlass,
+                minimal: preferences.settings.motionEffects == .minimal))
             .tint(preferences.settings.accent.color).accentColor(preferences.settings.accent.color)
     }
 }
+private struct MotionPreview: View {
+    @State private var selected = "窗口"
+    var body: some View {
+        LiquidSegments(title: "切换动效预览", values: ["窗口", "应用", "文件", "日程"],
+                       selection: $selected, text: { $0 }).frame(width: 252)
+    }
+}
+
 struct WorkspaceSettingsView: View {
+    @AppStorage(PaperRip.preference) private var paperSound = true
+    @AppStorage(PaperRip.volumeKey) private var paperVolume = PaperRip.defaultVolume
     @ObservedObject var preferences: AppearanceStore
     @ObservedObject var windows: WindowStore
     var shortcuts: GlobalShortcutController? = nil
@@ -109,9 +113,10 @@ struct WorkspaceSettingsView: View {
             if let updates { UpdateSettings(controller:updates) }
             if let shortcuts { GlobalShortcutSettings(preferences: preferences, controller: shortcuts) }
             Section {
-                Picker("外观", selection: binding(\.appearance)) {
-                    ForEach(ThemeAppearance.allCases) { Text($0.title).tag($0) }
-                }.pickerStyle(.segmented)
+                LabeledContent("外观") {
+                    LiquidSegments(title: "外观", values: ThemeAppearance.allCases,
+                                   selection: binding(\.appearance), text: { $0.title }).frame(width: 280)
+                }
                 Picker("主题颜色", selection: binding(\.accent)) {
                     ForEach(ThemeAccent.allCases) { accent in
                         Label { Text(accent.title) } icon: { Circle().fill(accent.color).frame(width: 12, height: 12) }.tag(accent)
@@ -126,17 +131,27 @@ struct WorkspaceSettingsView: View {
                 Text("排查系统显示异常期间建议保持开启。原有主题、特效和缩略图偏好保留，关闭此选项后恢复。")
             }
             Section {
-                Picker("整体特效", selection: binding(\.effects)) {
-                    ForEach(WorkspaceEffects.allCases) { Text($0.title).tag($0) }
-                }.pickerStyle(.segmented).disabled(preferences.settings.compatibilityMode)
-                Text(preferences.settings.compatibilityMode ? "兼容模式使用简洁外观，关闭后恢复所选特效。" : preferences.settings.effects.detail).font(.system(size: 12)).foregroundStyle(WorkspaceStyle.secondary)
-                HStack(spacing: 12) {
-                    Image(systemName: "square.stack.3d.up.fill").font(.system(size: 26)).foregroundStyle(preferences.settings.accent.color)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("让每次展开，都有条理").font(.system(size: 13, weight: .medium))
-                        Text("图标按排列顺序缩放，关闭时反向收拢。").font(.system(size: 12)).foregroundStyle(WorkspaceStyle.secondary)
+                LabeledContent("整体特效") {
+                    LiquidSegments(title: "整体特效", values: WorkspaceEffects.allCases,
+                                   selection: binding(\.effects), text: { $0.title }).frame(width: 280)
+                }.disabled(preferences.settings.compatibilityMode)
+                Text(preferences.settings.compatibilityMode ? "兼容模式下暂停实时玻璃和背景模糊，关闭后恢复所选材质。" : preferences.settings.effects.detail).font(.system(size: 12)).foregroundStyle(WorkspaceStyle.secondary)
+                LabeledContent("切换动效预览") { MotionPreview() }
+                Toggle("完成日程时播放撕纸声", isOn: $paperSound)
+                if paperSound {
+                    LabeledContent("撕纸音量") {
+                        HStack(spacing: 10) {
+                            Slider(value: $paperVolume, in: 0.05...1, step: 0.05)
+                                .frame(width: 150).accessibilityLabel("撕纸音量")
+                            Text(paperVolume, format: .percent.precision(.fractionLength(0)))
+                                .monospacedDigit().foregroundStyle(.secondary)
+                                .frame(width: 40, alignment: .trailing)
+                            Button { PaperRip.play(volume: paperVolume) } label: {
+                                Label("试听", systemImage: "speaker.wave.1")
+                            }.help("试听日程完成音效")
+                        }
                     }
-                }.padding(.vertical, 6)
+                }
             } header: { Text("动态与材质") } footer: {
                 Text("始终尊重系统的“减少动态效果”和“减少透明度”设置。")
             }
@@ -157,9 +172,10 @@ struct WorkspaceSettingsView: View {
                     Text("拖动速览右下角调整宽高，双击恢复默认大小。窗格保持居中，最小宽度随屏幕调整。高度低于 10% 或空间不足时仅显示图标和名称。")
                         .font(.system(size: 11)).foregroundStyle(WorkspaceStyle.secondary)
                     Text("仅在所选区域内触发；鼠标可以直接顶到该区域的屏幕上沿。").font(.system(size: 11)).foregroundStyle(WorkspaceStyle.secondary)
-                    Picker("触发位置", selection: binding(\.topOverviewPosition)) {
-                        ForEach(TopOverviewPosition.allCases) { Text($0.title).tag($0) }
-                    }.pickerStyle(.segmented)
+                    LabeledContent("触发位置") {
+                        LiquidSegments(title: "触发位置", values: TopOverviewPosition.allCases,
+                                       selection: binding(\.topOverviewPosition), text: { $0.title }).frame(width: 280)
+                    }
                     adjustment("触发区宽度", value: liveBinding(\.topOverviewWidthPercent), range: 10...100, step: 5,
                         display: "\(Int(preferences.settings.topOverviewWidthPercent))%")
                     adjustment("触发区高度", value: liveBinding(\.topOverviewDepth), range: 4...64, step: 2,

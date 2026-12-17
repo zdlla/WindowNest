@@ -44,6 +44,12 @@ struct DesktopDisplayEnvironment:Equatable {
 struct DesktopBoxLayoutMemory:Codable {
     private(set) var profiles:[String:[String:CGRect]]=[:]
     func frame(for id:UUID,in environment:DesktopDisplayEnvironment)->CGRect? { profiles[environment.key]?[id.uuidString] }
+    mutating func forget(_ id: UUID) {
+        for key in Array(profiles.keys) {
+            profiles[key]?.removeValue(forKey: id.uuidString)
+            if profiles[key]?.isEmpty == true { profiles.removeValue(forKey: key) }
+        }
+    }
     mutating func remember(_ frame:CGRect,for id:UUID,in environment:DesktopDisplayEnvironment) {
         guard !environment.screens.isEmpty,!frame.isNull,!frame.isInfinite,
               frame.minX.isFinite,frame.minY.isFinite,frame.width.isFinite,frame.height.isFinite,frame.width>0,frame.height>0 else { return }

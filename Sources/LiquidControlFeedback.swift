@@ -5,10 +5,12 @@ private struct LiquidControlFeedback<S: InsettableShape>: ViewModifier {
     let shape: S
     @EnvironmentObject private var preferences: AppearanceStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.isEnabled) private var enabled
     @LocalState private var hovered = false
     private var active: Bool { hovered && enabled }
-    private var glass: Bool { active && preferences.settings.effectiveEffects.usesGlass }
+    private var glass: Bool { active && !reduceTransparency && contrast != .increased && preferences.settings.effectiveEffects.usesGlass }
     func body(content: Content) -> some View {
         content
             .overlay(shape.strokeBorder(
@@ -19,7 +21,7 @@ private struct LiquidControlFeedback<S: InsettableShape>: ViewModifier {
             .brightness(glass ? 0.025 : 0)
             .shadow(color: .black.opacity(glass ? 0.10 : 0), radius: glass ? 7 : 0, y: glass ? 3 : 0)
             .scaleEffect(glass && !reduceMotion ? 1.025 : 1)
-            .animation(WorkspaceMotion.hover(reduceMotion || preferences.settings.effectiveEffects == .minimal), value: active)
+            .animation(WorkspaceMotion.selection(reduceMotion || preferences.settings.motionEffects == .minimal), value: active)
             .onHover { hovered = $0 }
     }
 }

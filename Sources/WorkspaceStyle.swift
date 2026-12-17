@@ -5,11 +5,11 @@ import AppKit
 enum WorkspaceStyle {
     static let gutter: CGFloat = 32
     static let gap: CGFloat = 24
-    static let sectionGap: CGFloat = 28
+    static let sectionGap: CGFloat = 24
     static let canvas = Color(nsColor: WorkspaceColors.canvas)
     static let surface = Color(nsColor: WorkspaceColors.surface)
     static let chrome = Color(nsColor: WorkspaceColors.chrome)
-    static let secondary = Color(nsColor: .labelColor).opacity(0.72)
+    static let secondary = Color(nsColor: .labelColor).opacity(0.8)
     static let action = Color(nsColor: .linkColor)
     static let title = Font.system(size: 28, weight: .semibold)
     static let section = Font.system(size: 18, weight: .semibold)
@@ -51,44 +51,9 @@ extension View {
     func workspaceSearchSurface(focused: Bool) -> some View { modifier(WorkspaceSearchSurface(focused: focused)) }
 }
 
-/// Animate the selection surface alone, never the layout of its content.
-private struct WorkspaceSelection<S: InsettableShape>: ViewModifier {
-    @Environment(\.workspaceAccent) private var accent
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.accessibilityReduceMotion) private var reduced
-    @EnvironmentObject private var preferences: AppearanceStore
-    let shape: S
-    let selected: Bool
-    let namespace: Namespace.ID?
-    func body(content: Content) -> some View {
-        let simple = reduced || preferences.settings.effectiveEffects == .minimal
-        let strong = contrast == .increased
-        let fill = shape.fill(accent.opacity(strong ? 0.25 : 0.15))
-        content.background {
-            if selected {
-                if let namespace, !simple {
-                    fill.matchedGeometryEffect(id: "activeTab", in: namespace)
-                } else { fill }
-            }
-        }
-        .overlay {
-            if selected && namespace == nil {
-                shape.strokeBorder(accent.opacity(strong ? 0.72 : 0.25), lineWidth: strong ? 1.5 : 1)
-                    .allowsHitTesting(false)
-            }
-        }
-        .contentShape(shape)
-        .nativeHoverFeedback(in: shape, selected: selected)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-}
-
 extension View {
-    func workspaceTab(_ selected: Bool, in namespace: Namespace.ID) -> some View {
-        modifier(WorkspaceSelection(shape: Capsule(), selected: selected, namespace: namespace))
-    }
     func workspaceSidebarRow(_ selected: Bool) -> some View {
-        modifier(WorkspaceSelection(shape: RoundedRectangle(cornerRadius: 9, style: .continuous), selected: selected, namespace: nil))
+        modifier(SidebarSelection(selected: selected))
     }
     func workspaceTabMotion<Value: Equatable>(_ value: Value) -> some View {
         modifier(WorkspaceTabMotion(value: value))
@@ -104,7 +69,7 @@ private struct WorkspaceTabMotion<Value: Equatable>: ViewModifier {
     @EnvironmentObject private var preferences: AppearanceStore
     let value: Value
     func body(content: Content) -> some View {
-        content.animation(WorkspaceMotion.selection(reduced || preferences.settings.effectiveEffects == .minimal), value: value)
+        content.animation(WorkspaceMotion.selection(reduced || preferences.settings.motionEffects == .minimal), value: value)
     }
 }
 
@@ -115,7 +80,7 @@ private struct WorkspaceArrival<Value: Equatable>: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduced
     @EnvironmentObject private var preferences: AppearanceStore
     func body(content: Content) -> some View {
-        let simple = reduced || preferences.settings.effectiveEffects == .minimal
+        let simple = reduced || preferences.settings.motionEffects == .minimal
         content.keyframeAnimator(initialValue: Double(1), trigger: value) { view, alpha in
             view.opacity(alpha)
         } keyframes: { _ in
@@ -127,5 +92,24 @@ private struct WorkspaceArrival<Value: Equatable>: ViewModifier {
 extension View {
     func workspaceArrival<Value: Equatable>(on value: Value) -> some View {
         modifier(WorkspaceArrival(value: value))
+    }
+}
+
+private struct SidebarSelection: ViewModifier {
+    @Environment(\.workspaceAccent) private var accent
+    @Environment(\.colorSchemeContrast) private var contrast
+    let selected: Bool
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+        let strong = contrast == .increased
+        content.background {
+            if selected { shape.fill(accent.opacity(strong ? 0.25 : 0.15)) }
+        }.overlay {
+            if selected {
+                shape.strokeBorder(accent.opacity(strong ? 0.72 : 0.25), lineWidth: strong ? 1.5 : 1)
+                    .allowsHitTesting(false)
+            }
+        }.contentShape(shape).nativeHoverFeedback(in: shape, selected: selected)
+            .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

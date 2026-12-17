@@ -3,6 +3,19 @@ import AppKit
 
 private typealias TopViewState<Value> = SwiftUI.State<Value>
 
+private struct OverviewArrival: ViewModifier {
+    let visible: Bool
+    let simple: Bool
+    let index: Int
+    func body(content: Content) -> some View {
+        let arrival = Animation.spring(response: 0.31, dampingFraction: 0.72)
+            .delay(Double(min(index, 6)) * 0.012)
+        content.opacity(visible ? 1 : 0)
+            .scaleEffect(visible || simple ? 1 : 0.945, anchor: .top)
+            .animation(simple || !visible ? .easeOut(duration: 0.12) : arrival, value: visible)
+    }
+}
+
 struct TopOverviewView: View {
     @EnvironmentObject private var preferences: AppearanceStore
     @Environment(\.workspaceAccent) private var accent
@@ -11,7 +24,6 @@ struct TopOverviewView: View {
     @ObservedObject var presentation: TopOverviewPresentation
     @ObservedObject var folders: QuickFolderStore
     @StateObject private var filterTransition = WindowFilterTransition()
-    @Namespace private var tabHighlight
     let onResize: (OverviewResizeEvent) -> Void
     let onDismiss: () -> Void
     let onOpenWorkspace: () -> Void
@@ -20,7 +32,7 @@ struct TopOverviewView: View {
     let onPerform: (WindowControlAction, WindowRecord) -> Void
     let onFocus: (WindowRecord) -> Void
     let onAuthorize: (Bool) -> Void
-    private var simple: Bool { reduceMotion || preferences.settings.effectiveEffects == .minimal }
+    private var simple: Bool { reduceMotion || preferences.settings.motionEffects == .minimal }
     private var records: [WindowRecord] {
         store.windows.filter { filterTransition.displayedApp == nil || $0.bundleID == filterTransition.displayedApp }
     }
@@ -49,10 +61,7 @@ struct TopOverviewView: View {
                                 onFocus: { onFocus(record) },
                                 onPerform: { onPerform($0, record) })
                                 .frame(width: presentation.layout.cardWidth)
-                                .opacity(presentation.visible ? 1 : 0)
-                                .scaleEffect(presentation.visible || simple ? 1 : 0.97, anchor: .top)
-                                .animation(simple ? .easeOut(duration: 0.12) : .spring(response: 0.36, dampingFraction: 0.90)
-                                    .delay(presentation.visible ? Double(min(index, 8)) * 0.018 : 0), value: presentation.visible)
+                                .modifier(OverviewArrival(visible: presentation.visible, simple: simple, index: index))
                         }
                     }.padding(.horizontal, 2).padding(.vertical, 2)
                 }
@@ -120,11 +129,12 @@ struct TopOverviewView: View {
                     GeometryReader { geometry in
                         ScrollView(.horizontal) {
                             LazyHStack(spacing: 8) {
-                                ForEach(records) { record in
+                                ForEach(Array(records.enumerated()), id: \.element.id) { index, record in
                                     TopOverviewIconCard(store: store, record: record, height: compactRowHeight,
                                         onFocus: { onFocus(record) },
                                         onPerform: { onPerform($0, record) })
                                         .frame(width: TopOverviewLayout.iconCardWidth(available: geometry.size.width - 4, count: records.count))
+                                        .modifier(OverviewArrival(visible: presentation.visible, simple: simple, index: index))
                                 }
                             }.padding(.horizontal, 2)
                         }.scrollIndicators(.never)
@@ -150,8 +160,8 @@ struct TopOverviewView: View {
                 ForEach(store.apps, id: \.id) { app in
                     filter(app.name, id: app.id, icon: app.icon, count: app.count)
                 }
-            }.workspaceTabMotion(presentation.selectedApp)
-        }.scrollIndicators(.never).frame(height: 28)
+            }.liquidTabStrip().padding(.vertical, 8).padding(.horizontal, 9)
+        }.scrollIndicators(.never).frame(height: 44).padding(.vertical, -8)
     }
 
     private var header: some View {
@@ -178,7 +188,7 @@ struct TopOverviewView: View {
 
     private func filter(_ title: String, id: String?, icon: NSImage?, count: Int) -> some View {
         let selected = presentation.selectedApp == id
-        return Button { presentation.selectedApp = id; presentation.notice = nil } label: {
+        return LiquidTab(id: AnyHashable(id), selected: selected, action: { presentation.selectedApp = id; presentation.notice = nil }) {
             HStack(spacing: 5) {
                 if let icon { Image(nsImage: icon).resizable().frame(width: 14, height: 14) }
                 Text(title).lineLimit(1)
@@ -187,7 +197,7 @@ struct TopOverviewView: View {
             .font(.system(size: 11, weight: .medium))
             .padding(.horizontal, 10).frame(height: 28)
             .contentShape(Capsule())
-        }.buttonStyle(NativePressStyle()).workspaceTab(selected, in: tabHighlight)
+        }
             .accessibilityLabel("筛选\(title)，\(count) 个窗口")
     }
 

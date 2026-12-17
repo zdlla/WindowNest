@@ -18,11 +18,11 @@ struct NativePressStyle: ButtonStyle {
     var scaleLabel = false
     func makeBody(configuration: Configuration) -> some View {
         let motion = InteractionMotion(role: .control, hovered: false, pressed: configuration.isPressed,
-            enabled: enabled, simple: reduceMotion || preferences.settings.effectiveEffects == .minimal)
+            enabled: enabled, simple: reduceMotion || preferences.settings.motionEffects == .minimal)
         configuration.label.environment(\.nativePressed, configuration.isPressed && enabled)
             .opacity(configuration.isPressed && enabled ? 0.9 : 1)
             .scaleEffect(scaleLabel ? motion.scale : 1)
-            .animation(WorkspaceMotion.press(reduceMotion || preferences.settings.effectiveEffects == .minimal), value: configuration.isPressed)
+            .animation(WorkspaceMotion.press(reduceMotion || preferences.settings.motionEffects == .minimal, down: configuration.isPressed), value: configuration.isPressed)
     }
 }
 
@@ -34,11 +34,11 @@ private struct NativeIconFeedback: ViewModifier {
     let hovered: Bool
     let role: InteractionMotion.Role
     func body(content: Content) -> some View {
-        let simple = reduceMotion || preferences.settings.effectiveEffects == .minimal
+        let simple = reduceMotion || preferences.settings.motionEffects == .minimal
         let motion = InteractionMotion(role: role, hovered: hovered, pressed: pressed, enabled: enabled, simple: simple)
         content.scaleEffect(motion.scale).offset(y: motion.lift)
             .animation(simple ? nil : WorkspaceMotion.selection(false), value: hovered)
-            .animation(simple ? nil : WorkspaceMotion.press(false), value: pressed)
+            .animation(simple ? nil : WorkspaceMotion.press(false, down: pressed), value: pressed)
             .animation(nil, value: simple)
     }
 }

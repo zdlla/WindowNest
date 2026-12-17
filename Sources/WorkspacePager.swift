@@ -117,6 +117,31 @@ final class WorkspacePager: NSViewController {
         onTransition?(p)
         CATransaction.commit()
     }
+    /// A toolbar release reveals only its destination. A trackpad gesture
+    /// continues to use the interactive page strip below.
+    func selectTab(_ mode: WorkspaceMode) {
+        guard isBusy || selectedMode != mode else { return }
+        _ = view
+        completion = nil
+        let direction = mode.rawValue > selectedMode.rawValue ? 1.0 : -1.0
+        let interrupted = isBusy
+        attach(mode)
+        finish(at: mode)
+        guard !interrupted, view.window != nil, !reducedMotion else { return }
+        let reveal = CABasicAnimation(keyPath: "opacity")
+        reveal.fromValue = 0.82
+        reveal.toValue = 1
+        reveal.duration = 0.14
+        reveal.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        let shift = CABasicAnimation(keyPath: "transform.translation.x")
+        shift.fromValue = direction * 14
+        shift.toValue = 0
+        shift.duration = 0.19
+        shift.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.25, 1)
+        let layer = holders[mode.rawValue].layer
+        layer?.add(reveal, forKey: "tabReveal")
+        layer?.add(shift, forKey: "tabShift")
+    }
     @discardableResult
     func navigate(to mode: WorkspaceMode, animated: Bool = true, completion: (() -> Void)? = nil) -> Bool {
         if !isBusy && mode == selectedMode { completion?(); return true }
@@ -147,7 +172,7 @@ final class WorkspacePager: NSViewController {
     private func settle(to mode: WorkspaceMode, velocity: Double, animated: Bool) {
         guard animated else { finish(at: mode); return }
         motion = PageMotion(position: Double(position), velocity: velocity,
-            destination: Double(mode.rawValue), response: reducedMotion ? 36 : 20)
+            destination: Double(mode.rawValue), response: reducedMotion ? 36 : 22)
         if motion?.isSettled == true { finish(at: mode); return }
         if displayLink == nil && view.window != nil {
             lastFrameTime = CACurrentMediaTime()
@@ -187,6 +212,8 @@ final class WorkspacePager: NSViewController {
         motion = nil; gestureTarget = nil
         selectedMode = mode; position = CGFloat(mode.rawValue); isBusy = false
         for index in pages.indices where index != mode.rawValue {
+            holders[index].layer?.removeAnimation(forKey: "tabShift")
+            holders[index].layer?.removeAnimation(forKey: "tabReveal")
             holders[index].removeFromSuperview()
             if pages[index].parent === self { pages[index].removeFromParent() }
         }

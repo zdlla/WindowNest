@@ -102,11 +102,11 @@ final class DesktopBoxItemRow:NSView,NSTextFieldDelegate,NSDraggingSource {
         }
         nameField.textColor = .labelColor
         nameField.alignment=next.large ? .center : .left
-        nameField.font = .systemFont(ofSize:next.large ? 12 : 13)
+        nameField.font = .systemFont(ofSize:next.large ? 12 : 13, weight: .medium)
         updateNameLayout()
         layer?.cornerRadius=next.large ? 10 : 7
         updateSurface()
-        alphaValue=next.disabled ? 0.65 : 1
+        alphaValue = next.disabled ? 0.88 : 1
         setAccessibilityLabel(next.item.url.lastPathComponent)
         setAccessibilityValue(next.selected ? "已选中" : "")
         toolTip=next.item.url.lastPathComponent

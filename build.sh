@@ -34,6 +34,7 @@ from publication_guard import source_files
 destination=Path(sys.argv[1])/'Contents/Resources'
 for name,data in source_files().items():
     if name.startswith('Licenses/'): relative=name
+    elif name=='Resources/PaperFlick.wav': relative='PaperFlick.wav'
     elif name.startswith(('Resources/FileTypeIcons/','Resources/NewFileTemplates/')): relative=name.removeprefix('Resources/')
     else: continue
     target=destination/relative;target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(data)
@@ -59,7 +60,12 @@ cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/install-update.sh "$APP/Contents/Resources/install-update.sh"
 xcrun swift -module-cache-path "$BUILD/module-cache" Resources/MakeIcon.swift "$BUILD"
 cp "$BUILD/WindowNest.icns" "$APP/Contents/Resources/AppIcon.icns"
-codesign "${SIGN_ARGS[@]}" --identifier local.windownest.app "$APP"
+codesign "${SIGN_ARGS[@]}" --identifier local.windownest.app --entitlements Resources/WindowNest.entitlements "$APP"
+for ARCH in $ARCHS; do
+  codesign -d --arch "$ARCH" --entitlements - --xml "$APP" | python3 -c 'import sys,plistlib
+if plistlib.loads(sys.stdin.buffer.read()).get("com.apple.security.personal-information.calendars") is not True:
+    sys.exit("Missing calendar entitlement")'
+done
 codesign --verify --deep --strict "$APP"
 python3 Scripts/publication_guard.py --app "$APP"
 printf 'Built: %s\n' "$APP"

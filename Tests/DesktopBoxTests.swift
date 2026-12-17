@@ -107,7 +107,18 @@ private func fileBoxCheck(_ value:@autoclosure ()->Bool,_ message:String="",file
         fileBoxCheck(model.items.count == 2 && !model.loading)
         model.select(config.folders[1])
         try? await Task.sleep(for:.milliseconds(150))
-        fileBoxCheck(model.items.isEmpty)
+        fileBoxCheck(model.items.isEmpty && model.arrival?.direction == .next)
+        let firstArrival = model.arrival?.id
+        model.refresh()
+        for _ in 0..<200 where model.loading { try? await Task.sleep(for:.milliseconds(10)) }
+        fileBoxCheck(model.arrival?.id == firstArrival, "Refresh replayed a folder transition")
+        for i in [0,1,0] { model.select(config.folders[i]) }
+        fileBoxCheck(model.arrival?.id == firstArrival, "Animated a pending read")
+        for _ in 0..<200 where model.loading { try? await Task.sleep(for:.milliseconds(10)) }
+        fileBoxCheck(model.arrival?.direction == .previous && model.items.count == 2)
+        model.select(config.folders[1])
+        for _ in 0..<200 where model.loading { try? await Task.sleep(for:.milliseconds(10)) }
+        fileBoxCheck(model.arrival?.direction == .next && model.items.isEmpty)
         let dropped=root.appendingPathComponent("DropIntoBox.txt")
         try Data("drop fixture".utf8).write(to:dropped)
         fileBoxCheck(model.receiveDrop([NSItemProvider(object:dropped as NSURL)],asTabs:false))
@@ -181,7 +192,10 @@ private func fileBoxCheck(_ value:@autoclosure ()->Bool,_ message:String="",file
         fileBoxCheck(browsed.browsePaths?[config.folders[1].id.uuidString]==["NestedTarget"])
         do { _=try DesktopBoxNavigation.directory(root:b,components:[".."]);preconditionFailure("Traversal accepted") } catch {}
         do { _=try DesktopBoxNavigation.directory(root:b,components:["AliasTarget"]);preconditionFailure("External symlink accepted") } catch {}
+        fileBoxCheck(model.arrival?.direction == .deeper)
         model.navigate(to:[])
+        for _ in 0..<200 where model.loading { try? await Task.sleep(for:.milliseconds(10)) }
+        fileBoxCheck(model.arrival?.direction == .parent)
         fileBoxCheck(model.selectedItem == nil && model.renameTarget == nil,"Changing directory clears item selection and pending rename")
         model.rename(child.appendingPathComponent("EditedName.txt"),folder:config.folders[1],to:"CapturedRename.txt",tab:false,components:["NestedTarget"])
         for _ in 0..<200 where model.fileOperationActive || model.loading { try? await Task.sleep(for:.milliseconds(10)) }

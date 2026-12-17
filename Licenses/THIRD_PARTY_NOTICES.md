@@ -1,6 +1,6 @@
 # 窗匣 · 第三方开源软件声明
 
-核对日期：2026-11-19。自有代码由所有者选择 MIT，见 WindowNest-MIT.txt；该授权不替换下述第三方许可。下面是当前构建实际包含的第三方代码和图形；各组件保留其原始版权与许可，自有代码的授权不替换这些许可。
+核对日期：2026-11-19。自有代码由所有者选择 MIT，见 WindowNest-MIT.txt；该授权不替换下述第三方许可。下面是当前构建实际包含的第三方代码、图形和音效；各组件保留其原始版权与许可，自有代码的授权不替换这些许可。
 
 | 组件 | 使用范围 | 来源与版本 | 许可全文 |
 |---|---|---|---|
@@ -8,6 +8,7 @@
 | LRUCache | Swift 内存缓存实现 | https://github.com/nicklockwood/LRUCache — 1.3.0 / f0570e943ea4445d258113ba73f50cb2b7e564ac | LRUCache-MIT.txt |
 | Amethyst | 窗口键事件适配的改编部分 | https://github.com/ianyh/Amethyst — NativeWindowFocus.swift 所注明的改编 | Amethyst-MIT.txt |
 | Lucide | 保留的 10 个历史 SVG 来源快照；0.20.8 当前彩色填充 PNG 为项目原创，不使用其图形 | https://github.com/lucide-icons/lucide — 2026-11-19 内容快照；源码内附 SHA-256 | Lucide-ISC-MIT.txt（含 Feather 的 MIT 声明） |
+| OwlStorm · Paper Sketchbook Page Flips 1 | 日程完成音效 PaperFlick.wav，节选、分层混音、滤波、缩短至 218 毫秒并降低音量 | https://freesound.org/people/OwlStorm/sounds/320148/ — 2015-08-20 | CC0 1.0 · Paper-CC0-1.0.txt · https://creativecommons.org/publicdomain/zero/1.0/ |
 
 完整版权、许可、附加 NOTICE/COPYRIGHT 文本位于本目录和 Rust/ 子目录，随源码和 App 一起分发。应用的“开源软件声明”窗口也展示这些全文。不得只保留这份摘要而删除许可原文。
 

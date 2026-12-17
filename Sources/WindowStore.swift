@@ -337,7 +337,7 @@ final class WindowStore: ObservableObject {
         let granted = CGPreflightScreenCaptureAccess()
         if previewPermissionGranted != granted { previewPermissionGranted = granted }
         let status = compatibilityMode ? "兼容优先模式：使用应用图标，不生成窗口截图" : !previewsEnabled ? "缩略图已关闭" : granted
-            ? "缩略图仅保存在内存中" : "缩略图已开启，等待屏幕录制授权"
+            ? "缩略图仅保存在内存中" : "窗口预览未授权，当前仅显示图标"
         if previewStatus != status { previewStatus = status }
     }
     func requestPreviewPermission() {

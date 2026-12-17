@@ -43,6 +43,16 @@
       ],
       "scope": "Legacy SVG source snapshots only, with full upstream ISC/MIT text. Current filled PNG assets are original WindowNest artwork; no Lucide runtime library.",
       "sourceManifest": "Vendor/Lucide/SOURCE.json"
+    },
+    {
+      "name": "OwlStorm – Paper Sketchbook Page Flips 1",
+      "version": "320148",
+      "repository": "https://freesound.org/people/OwlStorm/sounds/320148/",
+      "licenseDeclared": "CC0-1.0",
+      "licenseFiles": [
+        "Paper-CC0-1.0.txt"
+      ],
+      "scope": "Edited 218 ms agenda completion cue, Resources/PaperFlick.wav"
     }
   ],
   "rustRegistryPackages": [
@@ -1301,7 +1311,7 @@
   ],
   "noticeSHA256": {
     "Cardinal-MIT.txt": "fe3e8ad2e68b17780f0689544459a431ba07cb83ef4ec7fe868e6f6bb5169288",
-    "THIRD_PARTY_NOTICES.md": "4e904ee868ab40f5eae1f36aaf4f4cd6fc0ab82aa0eca6e2ba67be6d24163580",
+    "THIRD_PARTY_NOTICES.md": "3b8ccd9cedf98a21c848ed414c33965c6c7b2b440995487acc6848683344c744",
     "WindowNest-MIT.txt": "c5f0b09dbd6a58df6186af13b25650b70ef612e06c8c8c5d4d5efbe0fa451846",
     "Amethyst-MIT.txt": "f10949bc8b2c28d68a97282cfa5e3d212ebfda1e451a911de1c21786e215fa2d",
     "LRUCache-MIT.txt": "cc59ff976bc639612b7f2e92c6ecfad42e93b70099c7b950acd1b3651def10ab",
@@ -1525,7 +1535,8 @@
     "Rust/plist-1.10.3/LICENCE": "5b0ae40d1a35f7ae6591a28e44771240e6a88cb03a66c9189a45b9681639b466",
     "Rust/objc2-core-foundation-0.3.2/SOURCE-NOTICE.txt": "7a1f204a9bd58a9cbf83db87f8f1dbda6792b79d62cca4ba1918f74a21fa3cde",
     "Rust/serde_core-1.0.229/LICENSE-APACHE": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
-    "Rust/serde_core-1.0.229/LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    "Rust/serde_core-1.0.229/LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+    "Paper-CC0-1.0.txt": "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499"
   },
   "fileTypePNGSHA256": {
     "7z.png": "a892b98cadbd70db61ba82fd5c9bbb29ce03818c42fe70114df22e935e09de0d",

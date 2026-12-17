@@ -6,6 +6,7 @@ private struct WorkspaceGlassSurface<S: InsettableShape>: ViewModifier {
     let shape: S
     let interactive: Bool
     let clear: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.workspaceCompatibility) private var compatibility
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
@@ -15,7 +16,7 @@ private struct WorkspaceGlassSurface<S: InsettableShape>: ViewModifier {
                 content.background(WorkspaceStyle.surface, in: shape)
             } else if #available(macOS 26, *) {
                 content.background(WorkspaceStyle.surface.opacity(clear ? 0.08 : 0.22), in: shape)
-                    .glassEffect(clear ? .clear.interactive(interactive) : .regular.interactive(interactive), in: shape)
+                    .glassEffect(clear ? .clear.interactive(interactive && !reduceMotion) : .regular.interactive(interactive && !reduceMotion), in: shape)
             } else {
                 content.background(.ultraThinMaterial, in: shape)
                     .background(WorkspaceStyle.surface.opacity(clear ? 0.08 : 0.22), in: shape)
@@ -55,7 +56,7 @@ private struct TopOverviewPanelSurface: ViewModifier {
                 shape.fill(Color(nsColor: WorkspaceColors.overview))
             } else {
                 shape.fill(.regularMaterial)
-                    .overlay(shape.fill(Color(nsColor: WorkspaceColors.overview).opacity(scheme == .dark ? 0.90 : 0.92)))
+                    .overlay(shape.fill(Color(nsColor: WorkspaceColors.overview).opacity(scheme == .dark ? 0.76 : 0.80)))
             }
         }
         .clipShape(shape)

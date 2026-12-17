@@ -21,7 +21,7 @@ enum WorkspaceEffects: String, Codable, CaseIterable, Identifiable {
     var usesGlass: Bool { self == .glass || self == .clearGlass }
     var detail: String { switch self {
     case .glass: return "玻璃材质、背景柔焦与轻盈缩放"
-    case .clearGlass: return "透明液态玻璃、透光边缘与轻盈的悬浮面板"
+    case .clearGlass: return "液态玻璃随选择滑动变形，松开时轻弹归位"
     case .soft: return "克制的材质、柔和缩放与依次出现"
     case .minimal: return "不透明面板与短淡入淡出"
     } }
@@ -40,6 +40,8 @@ struct AppearanceSettings: Codable, Equatable {
     // Conservative default also applies when reading older preferences.
     var compatibilityMode = true
     var effectiveEffects:WorkspaceEffects {compatibilityMode ? .minimal : effects}
+    // Lightweight transforms never require a live backdrop or screen capture.
+    var motionEffects: WorkspaceEffects { compatibilityMode && effects != .minimal ? .soft : effects }
     var previewsEnabled = true
     var topOverviewEnabled = false
     var topOverviewPosition: TopOverviewPosition = .center
@@ -110,11 +112,15 @@ struct FolderMotionPlan {
     var simple: Bool { reduced || effects == .minimal }
     var panelScale: Double { simple ? 1 : effects.usesGlass ? 0.94 : 0.965 }
     var itemScale: Double { simple ? 1 : 0.88 }
-    var removalDelay: Double { simple ? 0.14 : 0.46 }
+    var removalDelay: Double { simple ? 0.14 : 0.31 }
     func itemDelay(index: Int, count: Int, entering: Bool) -> Double {
         guard !simple else { return 0 }
         let rank = entering ? index : max(0, count - 1 - index)
-        return (entering ? 0.055 : 0) + Double(min(12, max(0, rank))) * (entering ? 0.018 : 0.012)
+        if entering {
+            // Three short waves, even for a folder with hundreds of applications.
+            return 0.10 + Double(min(2, max(0, rank) / 4)) * 0.06 + Double(max(0, min(11, rank)) % 4) * 0.009
+        }
+        return Double(min(12, max(0, rank))) * 0.006
     }
 }
 

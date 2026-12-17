@@ -47,7 +47,7 @@ struct FolderPreviewGrid: View {
     @EnvironmentObject private var preferences: AppearanceStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @LocalState private var stackHovered = false
-    private var fan: Bool { stackHovered && !reduceMotion && preferences.settings.effectiveEffects != .minimal }
+    private var fan: Bool { stackHovered && !reduceMotion && preferences.settings.motionEffects != .minimal }
     @Environment(\.workspaceAccent) private var accent
     @ObservedObject var library: AppLibraryStore
     let folder: AppFolder
@@ -96,7 +96,7 @@ struct FolderPreviewGrid: View {
             Image(systemName: "square.stack.fill").font(.system(size: 9, weight: .semibold))
                 .foregroundStyle(WorkspaceStyle.surface).padding(5).background(accent, in: Circle())
                 .offset(x: size * 0.33, y: size * 0.34)
-        }.animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.94), value: fan)
+        }.animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.70), value: fan)
             .accessibilityHidden(true)
     }
 }
@@ -125,6 +125,13 @@ struct FolderSurface: View {
     }
 }
 
+struct FolderOrigins: PreferenceKey {
+    static var defaultValue: [LibraryScope: Anchor<CGRect>] { [:] }
+    static func reduce(value: inout [LibraryScope: Anchor<CGRect>], nextValue: () -> [LibraryScope: Anchor<CGRect>]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
 struct AppFolderTile: View {
     @Environment(\.workspaceAccent) private var accent
     @ObservedObject var library: AppLibraryStore
@@ -141,6 +148,7 @@ struct AppFolderTile: View {
                 FolderSurface()
                 FolderPreviewGrid(library: library, folder: folder, size: iconSize, open: open)
             }.frame(width: side, height: side)
+                .anchorPreference(key: FolderOrigins.self, value: .bounds) { [folder.id: $0] }
                 .overlay(RoundedRectangle(cornerRadius: LibraryCorners.folder).strokeBorder(accent.opacity(dropTargeted ? 0.8 : hovered ? 0.22 : 0), lineWidth: 2).allowsHitTesting(false))
             VStack(alignment: .leading, spacing: 4) {
                 Text(folder.name).font(.system(size: 14, weight: .medium)).lineLimit(1)
@@ -202,9 +210,12 @@ struct ExpandedFolderPanel: View {
                         ForEach(Array(apps.enumerated()), id: \.element.id) { index, app in
                             ApplicationTile(library: library, app: app)
                                 .transaction { $0.animation = nil }
+                                .offset(y: visible || motion.simple ? 0 : 9)
                                 .scaleEffect(visible ? 1 : motion.itemScale)
                                 .opacity(visible ? 1 : 0)
-                                .animation(motion.simple ? .easeOut(duration: 0.10) : .smooth(duration: visible ? 0.28 : 0.16)
+                                .animation(motion.simple ? .easeOut(duration: 0.10) : (visible
+                                    ? Animation.spring(response: 0.30, dampingFraction: 0.88)
+                                    : .easeIn(duration: 0.15))
                                     .delay(motion.itemDelay(index: index, count: apps.count, entering: visible)), value: visible)
                                 .protectsFolderClick()
                         }

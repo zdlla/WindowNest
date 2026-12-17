@@ -138,6 +138,19 @@ check(gesture(&swipe, -90, 0, .changed, time: 8.1) == .track(.applications, 0), 
 check(gesture(&swipe, 0, 0, .ended, time: 8.4) == .finish(.applications, false), "A reversed gesture returns to its original page")
 _ = gesture(&swipe, 160, 0, .began, time: 9)
 check(gesture(&swipe, 0, 0, .ended, time: 9.5, momentum: true) == .finish(.applications, true), "A physical end event is honored even if momentum begins on the same event")
+for slot in 0...3 {
+    let resting = PageLens(position: CGFloat(slot), simple: false)
+    check(resting.stretch == 0 && resting.intensity == 0, "At each destination the lens must settle exactly")
+}
+for tick in 0...300 {
+    let p = CGFloat(tick) / 100
+    let lens = PageLens(position: p, simple: false)
+    let reverse = PageLens(position: 3 - p, simple: false)
+    let reduced = PageLens(position: p, simple: true)
+    check(lens.stretch >= -5 && lens.stretch <= 12 && (0...1).contains(lens.intensity), "Lens deformation stays bounded")
+    check(abs(lens.stretch - reverse.stretch) < 0.00001, "Reversing a swipe must retrace the deformation")
+    check(reduced.intensity == 0 && reduced.stretch == 0, "Simple mode keeps a stationary shape")
+}
 var clickMotion = PageMotion(position: 0, destination: 1)
 clickMotion.advance(by: 0.02)
 check(clickMotion.position > 0 && clickMotion.position < 0.2, "Click motion starts gradually")
@@ -326,6 +339,8 @@ for plan in [FolderMotionPlan(reduced: true, effects: .glass), FolderMotionPlan(
 }
 var clearAppearance = AppearanceSettings()
 clearAppearance.effects = .clearGlass
+check(clearAppearance.effectiveEffects == .minimal && clearAppearance.motionEffects == .soft, "Compatibility permits movement without enabling live glass")
+check(restoredAppearance.motionEffects == .minimal, "An explicit minimal preference suppresses spring effects")
 let clearBytes = try JSONEncoder().encode(clearAppearance)
 let clearRestored = try JSONDecoder().decode(AppearanceSettings.self, from: clearBytes)
 check(clearRestored == clearAppearance && clearRestored.effects.usesGlass, "Clear glass is a separately persisted style")

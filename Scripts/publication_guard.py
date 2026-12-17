@@ -76,6 +76,7 @@ def app_bundle(app,root=ROOT):
     resources={}
     for name in approved(root):
         if name.startswith('Licenses/'): resources['Contents/Resources/'+name]=root/name
+        if name=='Resources/PaperFlick.wav': resources['Contents/'+name]=root/name
         if name.startswith(('Resources/FileTypeIcons/','Resources/NewFileTemplates/')): resources['Contents/'+name]=root/name
     expected.update(resources)
     actual={str(p.relative_to(app)) for p in app.rglob('*') if p.is_file()}
